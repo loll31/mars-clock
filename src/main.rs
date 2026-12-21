@@ -104,6 +104,7 @@ impl RoverId {
 struct MarsClockApp {
     rover: RoverId,
     always_on_top: bool,
+    show_time_primary: bool, // Mode: true pour Heure LMST, false pour Numéro SOL
 }
 
 impl Default for MarsClockApp {
@@ -111,6 +112,7 @@ impl Default for MarsClockApp {
         Self {
             rover: RoverId::Curiosity,
             always_on_top: true,
+            show_time_primary: true, // Par défaut : afficher l'heure en priorité
         }
     }
 }
@@ -191,6 +193,21 @@ impl eframe::App for MarsClockApp {
                     ui.close_menu();
                 }
                 ui.separator();
+                // Nouveau : Toggle de l'affichage primaire (SOL vs Heure)
+                if ui
+                    .radio_value(&mut self.show_time_primary, true, "Afficher l'Heure LMST en priorité")
+                    .clicked()
+                    || ui
+                        .radio_value(
+                            &mut self.show_time_primary,
+                            false,
+                            "Afficher le Numéro SOL en priorité",
+                        )
+                        .clicked()
+                {
+                    ui.close_menu();
+                }
+                ui.separator();
                 if ui.button("Quitter").clicked() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
@@ -208,25 +225,52 @@ impl eframe::App for MarsClockApp {
                         .strong(),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(format!("SOL {}", mt.sol))
-                            .color(ACCENT)
-                            .size(14.0)
-                            .strong(),
-                    );
+                    if self.show_time_primary {
+                        // Mode LMST: Affiche uniquement SOL pour garder la structure simple.
+                        ui.label(
+                            RichText::new(format!("SOL {}", mt.sol))
+                                .color(ACCENT)
+                                .size(14.0)
+                                .strong(),
+                        );
+                    } else {
+                        // Mode SOL: Affiche SOL et LMST (horloge secondaire).
+                        ui.label(
+                            RichText::new(format!("SOL {}", mt.sol))
+                                .color(ACCENT)
+                                .size(14.0)
+                                .strong(),
+                        );
+                        ui.label(
+                            RichText::new(format!(" | LMST {}", fmt_hm(mt.lmst_hours)))
+                                .color(DIM)
+                                .size(10.5),
+                        );
+                    }
                 });
             });
 
             ui.add_space(2.0);
 
-            // Heure LMST, grand format.
+            // Heure LMST ou Numéro SOL, grand format.
             ui.vertical_centered(|ui| {
-                ui.label(
-                    RichText::new(fmt_hms(mt.lmst_hours))
-                        .font(FontId::monospace(40.0))
-                        .color(Color32::from_rgb(245, 230, 220)),
-                );
-                ui.label(RichText::new("LMST — heure solaire moyenne locale").size(10.5).color(DIM));
+                if self.show_time_primary {
+                    // Afficher l'heure LMST
+                    ui.label(
+                        RichText::new(fmt_hms(mt.lmst_hours))
+                            .font(FontId::monospace(40.0))
+                            .color(Color32::from_rgb(245, 230, 220)),
+                    );
+                    ui.label(RichText::new("LMST — heure solaire moyenne locale").size(10.5).color(DIM));
+                } else {
+                    // Afficher le Numéro SOL
+                    ui.label(
+                        RichText::new(format!("{}", mt.sol)) // Afficher uniquement le nombre
+                            .font(FontId::monospace(28.0))
+                            .color(Color32::from_rgb(245, 230, 220)),
+                    );
+                    ui.label(RichText::new("Numéro Sol (SOL) Marsien").size(10.5).color(DIM));
+                }
             });
 
             ui.add_space(6.0);
@@ -236,8 +280,7 @@ impl eframe::App for MarsClockApp {
                 ui.label(RichText::new(rd.site).size(10.5).color(FAINT));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(
-                        RichText::new(format!(
-                            "MTC {}  ·  UTC {}",
+                        RichText::new(format!("MTC {}  ·  UTC {}",
                             fmt_hm(mt.mtc_hours),
                             utc.format("%H:%M")
                         ))
