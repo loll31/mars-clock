@@ -1,0 +1,12 @@
+# MSYS/git-bash masque link.exe (coreutils) et aucun Visual Studio n'est installé :
+# on construit avec la toolchain GNU + rust-lld auto-contenu (aucune dépendance externe).
+# llvm-dlltool.exe = copie de llvm-ar.exe (binaire multi-outils) pour le support raw-dylib.
+[target.x86_64-pc-windows-gnu]
+linker = "rust-lld"
+rustflags = [
+    "-C", "link-self-contained=yes",
+    "-C", "dlltool=C:/Users/laurent/.cargo/bin/llvm-dlltool.exe",
+]
+
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld"

@@ -1,0 +1,23 @@
+[package]
+name = "mars-clock"
+version = "1.0.0"
+edition = "2021"
+description = "Widget bureau : horloge LMST des rovers martiens Curiosity et Perseverance"
+license = "MIT"
+
+[dependencies]
+eframe = { version = "=0.29.1", features = ["persistence"] }
+chrono = "0.4"
+serde = { version = "1", features = ["derive"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
+
+# Pour générer un .app macOS : cargo install cargo-bundle && cargo bundle --release
+[package.metadata.bundle]
+name = "Mars Clock"
+identifier = "org.laurent.mars-clock"
+category = "Utility"
+short_description = "Horloge LMST Curiosity / Perseverance"
