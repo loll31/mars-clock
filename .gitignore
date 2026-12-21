@@ -1,0 +1,19 @@
+# Ignorer les fichiers et dossiers de build de Rust
+target/
+
+# Ignorer les fichiers de cache IDE
+.idea/
+*.iml
+
+# Ignorer les fichiers de build et les exécutables (Windows/Linux)
+*.exe
+*.o
+*.rlib
+*.rlc
+/target/debug/
+/target/release/
+
+# Ignorer les logs et les caches
+*.log
+*.tmp
+.cache/
