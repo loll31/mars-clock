@@ -25,23 +25,56 @@ Apple Silicon).
 | Ctrl + flèche | Envoyer la fenêtre sur l'écran voisin dans cette direction |
 | + / − | Agrandir / réduire le texte et la fenêtre (60 % à 300 %) |
 | Échap | Cacher la fenêtre |
-| Ctrl+Alt+R | Réafficher la fenêtre (raccourci global, fonctionne fenêtre cachée) |
+| Ctrl+Alt+R (macOS : ⌃⌥⌘R) | Afficher / cacher la fenêtre (raccourci global, modifiable dans les réglages) |
 
 Icône de la zone de notification :
 
 | Action | Effet |
 |---|---|
 | Clic gauche | Afficher / cacher l'horloge |
-| Clic droit | Menu : choix du rover, heures sur Terre, langue, afficher / cacher, toujours au premier plan, lancer à l'ouverture de session, Aide (touches et méthode de calcul), À propos, rechercher une mise à jour, Quitter |
+| Clic droit | Menu : choix du rover, heures sur Terre, langue, afficher / cacher, Réglages, Aide (touches et méthode de calcul), À propos, Quitter |
 
 Le menu de l'icône affiche l'heure locale des centres de la mission, avec leur
 décalage UTC (heure d'été comprise) : **JPL** (Pasadena), **LANL** (Los Alamos)
 et **CNES** (Toulouse) ; un clic sur l'une l'affiche dans l'horloge. Il donne
 aussi le jour de l'année et le numéro de semaine ISO.
 
+### Réglages
+
+La fenêtre « Réglages… » (menu de l'icône) permet de :
+
+- changer le raccourci global : « Modifier », puis taper la combinaison (lettre,
+  chiffre ou F1 à F12, avec au moins deux touches de modification dont Ctrl ou
+  Commande) ;
+- choisir la longitude utilisée pour l'heure LMST (voir ci-dessous) ;
+- choisir la couleur du fond de l'horloge dans une palette (les textes deviennent
+  foncés sur un fond clair) ;
+- garder l'horloge au premier plan ;
+- la lancer à l'ouverture de session ;
+- rechercher une mise à jour.
+
+Si le système refuse la combinaison, l'ancienne est conservée. Certaines
+applications interceptent un raccourci sans que le système le signale : s'il
+reste sans effet, en choisir un autre.
+
+### Longitude de l'heure LMST
+
+- **Site d'atterrissage** (par défaut) : heure officielle de la mission. Le JPL
+  règle l'horloge sur la longitude visée et ne l'a pas modifiée ensuite, bien que
+  les rovers se soient posés environ 0,02° plus à l'est (5 s d'écart).
+- **Position actuelle du rover** : heure solaire moyenne là où il se trouve,
+  rappelée par la longitude affichée sur l'horloge. La longitude est se saisit
+  pour chaque rover, ou se lit au JPL par un bouton.
+
+Les positions viennent des cartes publiques de suivi des missions
+(`mars.nasa.gov/mmgis-maps`), avec le sol correspondant. Si la position actuelle
+est choisie, elles sont relues au lancement puis toutes les 24 heures ; une
+longitude saisie à la main n'est remplacée que si l'on clique sur le bouton. Sans
+connexion, les dernières valeurs connues sont conservées.
+
 ### Lancement à l'ouverture de session
 
-L'option « Lancer à l'ouverture de session » du menu inscrit l'horloge au
+L'option « Lancer à l'ouverture de session » des réglages inscrit l'horloge au
 démarrage de la session (clé `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`,
 valeur « Mars Clock » sous Windows ; LaunchAgent sous macOS). Elle enregistre le
 chemin de l'exécutable en cours : si on déplace le programme, il suffit de le
@@ -51,18 +84,34 @@ relancer une fois, l'inscription est mise à jour au démarrage.
 
 Dix secondes après le lancement, puis toutes les 24 heures, l'horloge consulte
 la dernière publication (*release*) du dépôt GitHub `loll31/mars-clock`. Si une
-version plus récente existe, l'entrée du menu devient « Nouvelle version X
-disponible… » ; un clic propose d'ouvrir la page de téléchargement. L'entrée
-« Rechercher une mise à jour… » lance la vérification à la demande. Rien n'est
+version plus récente existe, l'entrée « Réglages… » du menu le signale et la
+fenêtre des réglages propose d'ouvrir la page de téléchargement. On peut aussi y
+lancer la vérification à la demande. Rien n'est
 téléchargé ni installé automatiquement, et aucune donnée personnelle n'est
 envoyée.
 
 La variable d'environnement `MARS_CLOCK_UPDATE_REPO` (`propriétaire/dépôt`)
 permet de tester avec un autre dépôt.
 
+### Provenance des binaires
+
+Les binaires publiés (exe Windows et app macOS) sont **générés par la chaîne de
+build de GitHub** (GitHub Actions) à partir du code de ce dépôt : aucun n'est
+compilé ailleurs puis déposé. Chacun porte une attestation de provenance signée,
+que tout le monde peut vérifier :
+
+```
+gh attestation verify <fichier> --repo loll31/mars-clock
+```
+
 ### Publier une version
 
-1. Changer `version` dans `Cargo.toml` (par exemple `1.1.0`), compiler, valider.
+1. Changer `version` dans `Cargo.toml` (par exemple `1.1.0`), dater la version dans
+   [CHANGELOG.md](CHANGELOG.md) (affiché par « À propos… » → « Changelog… » ; un test
+   vérifie que la version y figure), compiler, valider.
+   Pour un nouveau nom de version, préparer sa photo (métadonnées et position GPS
+   retirées) par `python3 packaging/photo_version.py photo.jpg <Nom>`, puis changer
+   le nom et l'auteur de la photo dans `version_name!` (`src/main.rs`).
 2. Pousser l'étiquette correspondante : `git tag v1.1.0 && git push origin v1.1.0`.
 3. Le workflow GitHub « Compilation » crée la release et y joint l'exe
    Windows. Il compile aussi l'app macOS, **sans la publier** : elle reste
@@ -72,9 +121,9 @@ permet de tester avec un autre dépôt.
    l'étiquette : il joint à la release le fichier testé, sans le recompiler.
 
 Le workflow « Compilation » peut aussi être lancé à la main pour obtenir les
-deux versions sans rien publier. Chaque fichier produit porte une attestation
-de provenance GitHub, vérifiable avec
-`gh attestation verify <fichier> --repo loll31/mars-clock`.
+deux versions sans rien publier. En indiquant l'étiquette d'une release
+existante, il recompile son exe Windows et remplace celui en ligne. Ne jamais
+joindre à une release un fichier compilé sur un poste de travail.
 
 ## Langues
 
@@ -84,10 +133,10 @@ prend la langue du système (anglais si elle n'est pas dans la liste) ; on la
 change par le menu de l'icône (Langue) ou le clic droit sur l'horloge.
 
 Les flèches et Échap agissent quand le widget a le focus (cliquer dessus).
-Échap n'est désactivé que si ni l'icône ni Ctrl+Alt+R ne sont disponibles,
+Échap n'est désactivé que si ni l'icône ni le raccourci global ne sont disponibles,
 pour ne jamais perdre la fenêtre.
 
-La langue, le rover, l'heure affichée, la taille, la position de la fenêtre et l'option
+La langue, le raccourci, la longitude, la couleur du fond, le rover, l'heure affichée, la taille, la position de la fenêtre et l'option
 « premier plan » sont mémorisés entre les lancements (fichier
 `%APPDATA%\Mars Clock\data\app.ron` sous Windows, enregistré toutes les
 5 secondes et à la fermeture).
@@ -124,9 +173,9 @@ Confidentialité et sécurité → « Ouvrir quand même », ou lancer
 `xattr -dr com.apple.quarantine "Mars Clock.app"`.
 
 Sur macOS, l'horloge s'installe dans la barre des menus, sans icône dans le
-Dock. Ne fonctionnent pour l'instant que sous Windows : afficher / cacher la
-fenêtre (et Ctrl+Alt+R), le déplacement au clavier et le menu par clic droit
-sur l'horloge.
+Dock. Le raccourci global par défaut y est ⌃⌥⌘R (Control+Option+Commande+R) : ⌃⌥R est
+souvent pris par les gestionnaires de fenêtres comme Magnet. L'envoi de l'horloge
+sur un autre écran (Ctrl + flèche) ne fonctionne pour l'instant que sous Windows.
 
 ## Exactitude
 
@@ -142,18 +191,38 @@ sol   = ⌊MSD_local⌋ − ⌊MSD_local à l'atterrissage⌋
 
 Paramètres missions :
 
-| Rover | Site | Longitude Est | Atterrissage (UTC, sol 0) |
+| Rover | Site | Longitude Est de l'horloge de mission | Atterrissage (UTC, sol 0) |
 |---|---|---|---|
-| Curiosity | Gale | 137,4417° | 2012-08-06 05:17:57 |
-| Perseverance | Jezero | 77,45088° | 2021-02-18 20:55:34 |
+| Curiosity | Gale | 137,42° | 2012-08-06 05:17:57 |
+| Perseverance | Jezero | 77,43° | 2021-02-18 20:55:34 |
 
-Vérifié par tests unitaires (`cargo test`) contre des références croisées du
-21 déc 2026 (sol/LMST/MTC exacts à la seconde) et contre les heures LMST
-d'atterrissage documentées (~15:03 pour MSL, ~16:05 pour M2020). Précision :
-meilleure que ±1 s tant qu'aucune nouvelle seconde intercalaire n'est introduite.
+Avec la longitude du site d'atterrissage, un test unitaire (`cargo test`) vérifie
+que l'heure est à moins de 1 s des horloges officielles du JPL (noyaux SPICE LMST
+des deux missions) : l'écart est de 0,4 s pour Curiosity et de 0,2 s pour
+Perseverance fin 2026. La constante TT − UTC devra être mise à jour si une seconde
+intercalaire est ajoutée.
 
 ## Sources
 
 - Algorithme Mars24 (NASA GISS) : https://www.giss.nasa.gov/tools/mars24/help/algorithm.html
 - Allison, M. & M. McEwen (2000), *Planet. Space Sci.* 48, 215–235
 - Paramètres d'atterrissage : NASA/JPL (missions MSL et Mars 2020)
+- Horloges LMST des missions : noyaux SPICE NAIF `msl_lmst_ops120808_v1.tsc` et `m2020_lmst_ops210303_v1.tsc`
+- Positions des rovers : https://mars.nasa.gov/mmgis-maps/ (NASA/JPL)
+
+## Licence
+
+Mars Clock est distribué sous [licence MIT](LICENSE), © 2026 Laurent JR.
+
+Les photos du dossier `versions/` ne sont pas couvertes par cette licence : elles
+restent la propriété de leurs auteurs (Chambeyron : © LJR).
+
+Les bibliothèques et polices embarquées ont leurs propres licences, toutes
+compatibles avec cette distribution. Leurs avis, qui doivent accompagner chaque
+copie, sont dans [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt), inclus dans
+l'exécutable et consultables par « À propos… » → « Licences… ». Après un changement
+de dépendance, régénérer ce fichier (le script s'arrête sur une licence inconnue) :
+
+```
+python3 packaging/licences.py
+```

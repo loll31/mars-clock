@@ -1,0 +1,64 @@
+# Journal des modifications
+
+Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
+numéros de version selon le [versionnage sémantique](https://semver.org/lang/fr/).
+
+## [1.1.0] « Chambeyron » — non publiée
+
+### Ajouté
+
+- Fenêtre « Réglages… » : raccourci global modifiable, longitude de l'heure LMST,
+  couleur du fond (palette), premier plan, lancement à l'ouverture de session et
+  recherche d'une mise à jour.
+- Heure LMST calculée au choix pour le site d'atterrissage (heure officielle de la
+  mission) ou pour la position actuelle du rover, saisie à la main ou lue au JPL.
+- Fenêtre « À propos » avec icône, photo du nom de version, liens, changelog et
+  licences.
+- macOS : menu par clic droit sur l'horloge, comme sous Windows.
+- Licence MIT (`LICENSE`) et avis des bibliothèques embarquées
+  (`THIRD-PARTY-LICENSES.txt`), aussi inclus dans l'application.
+
+### Modifié
+
+- Les binaires publiés sont tous générés par la chaîne de build de GitHub, avec une
+  attestation de provenance, et non déposés de l'extérieur.
+- Le raccourci global affiche ou cache l'horloge ; il ne faisait que l'afficher.
+- macOS : le raccourci par défaut est ⌃⌥⌘R au lieu de ⌃⌥R (Ctrl+Alt+R reste
+  celui de Windows).
+- Menu de l'icône allégé : premier plan, ouverture de session et mise à jour sont
+  passés dans les réglages. Une nouvelle version est signalée à côté de
+  « Réglages… ».
+- Titulaire des droits : Laurent JR.
+
+### Corrigé
+
+- L'heure des rovers avançait d'environ 5 s sur l'heure officielle des missions :
+  le calcul utilisait la longitude réelle d'atterrissage au lieu de celle de
+  l'horloge de mission.
+- macOS : le raccourci restait sans effet quand un gestionnaire de fenêtres comme
+  Magnet utilisait déjà ⌃⌥R.
+
+## [1.0.1] — 2026-12-22
+
+### Ajouté
+
+- L'exécutable Windows porte l'icône de l'application (Mars et ses deux cratères),
+  visible dans l'Explorateur, le menu Démarrer et Alt+Tab.
+
+## [1.0.0] — 2026-12-22
+
+Première version publiée.
+
+- Sol et heure solaire moyenne locale (LMST) de Curiosity et de Perseverance, par
+  la méthode Mars24.
+- Heures du JPL, du LANL et du CNES (heure d'été comprise), jour de l'année et
+  semaine ISO.
+- Icône de la zone de notification, menu aussi par clic droit.
+- Interface en français, anglais, allemand, espagnol, italien et russe.
+- Raccourcis clavier, configuration mémorisée.
+- Lancement à l'ouverture de session (option).
+- Vérification des nouvelles versions sur GitHub.
+
+[1.1.0]: https://github.com/loll31/mars-clock/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/loll31/mars-clock/compare/v1.0.0...v1.0.1
+[1.0.0]: https://github.com/loll31/mars-clock/releases/tag/v1.0.0

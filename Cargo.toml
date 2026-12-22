@@ -1,6 +1,6 @@
 [package]
 name = "mars-clock"
-version = "1.0.1"
+version = "1.1.0"
 edition = "2021"
 description = "Widget bureau : horloge LMST des rovers martiens Curiosity et Perseverance"
 license = "MIT"
@@ -18,6 +18,7 @@ chrono-tz = "0.10.4"
 auto-launch = "0.6.1"
 serde_json = "1.0.157"
 ureq = { version = "3.6.0", default-features = false, features = ["native-tls", "json"] }
+zune-jpeg = "0.5.17"
 
 [profile.release]
 opt-level = 3
