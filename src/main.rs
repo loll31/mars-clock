@@ -10,6 +10,7 @@
 
 mod flags;
 mod i18n;
+mod icon;
 
 use chrono::{DateTime, Offset, Utc};
 use eframe::egui;
@@ -1030,33 +1031,7 @@ mod tray {
 
     /// Petite planète orange dessinée à la volée (32×32, bord anti-aliasé).
     fn mars_icon() -> Result<Icon, tray_icon::BadIcon> {
-        const N: u32 = 32;
-        let c = (N as f32 - 1.0) / 2.0;
-        let radius = 14.5;
-        let mut rgba = Vec::with_capacity((N * N * 4) as usize);
-        for y in 0..N {
-            for x in 0..N {
-                let (dx, dy) = (x as f32 - c, y as f32 - c);
-                let d = (dx * dx + dy * dy).sqrt();
-                let alpha = ((radius - d + 0.5).clamp(0.0, 1.0) * 255.0) as u8;
-                // Éclairage venant du haut à gauche.
-                let light = ((dx + 6.0).powi(2) + (dy + 6.0).powi(2)).sqrt() / (2.0 * radius);
-                let mut k = (1.0 - light).clamp(0.35, 1.0);
-                // Deux cratères plus sombres.
-                if ((dx - 4.0).powi(2) + (dy - 3.0).powi(2)).sqrt() < 3.5
-                    || ((dx + 5.0).powi(2) + (dy - 6.0).powi(2)).sqrt() < 2.0
-                {
-                    k *= 0.75;
-                }
-                rgba.extend_from_slice(&[
-                    (232.0 * k) as u8,
-                    (110.0 * k) as u8,
-                    (52.0 * k) as u8,
-                    alpha,
-                ]);
-            }
-        }
-        Icon::from_rgba(rgba, N, N)
+        Icon::from_rgba(crate::icon::mars_rgba(32), 32, 32)
     }
 }
 
@@ -1488,6 +1463,11 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(WINDOW_SIZE)
             .with_decorations(false)
+            .with_icon(egui::IconData {
+                rgba: icon::mars_rgba(64),
+                width: 64,
+                height: 64,
+            })
             .with_taskbar(false) // présent seulement dans la zone de notification
             .with_transparent(true)
             .with_resizable(false)
