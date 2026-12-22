@@ -451,6 +451,7 @@ pub struct IRect {
     pub b: i32,
 }
 
+#[cfg_attr(not(windows), allow(dead_code))] // déplacement : Windows seulement
 impl IRect {
     fn w(&self) -> i32 {
         self.r - self.l
@@ -461,6 +462,7 @@ impl IRect {
 }
 
 /// Coin haut-gauche de `win` décalé de (dx, dy), gardé dans `area`.
+#[cfg_attr(not(windows), allow(dead_code))] // déplacement : Windows seulement
 fn shift_within(win: IRect, dx: i32, dy: i32, area: IRect) -> (i32, i32) {
     let x = (win.l + dx).clamp(area.l, (area.r - win.w()).max(area.l));
     let y = (win.t + dy).clamp(area.t, (area.b - win.h()).max(area.t));
@@ -470,6 +472,7 @@ fn shift_within(win: IRect, dx: i32, dy: i32, area: IRect) -> (i32, i32) {
 /// Écran voisin de `current` dans la direction (dx, dy) (une seule composante
 /// non nulle) : parmi les écrans situés entièrement au-delà du bord concerné,
 /// le plus proche, en préférant les écrans alignés à ceux en diagonale.
+#[cfg_attr(not(windows), allow(dead_code))] // déplacement : Windows seulement
 fn neighbour_screen(current: IRect, screens: &[IRect], dx: i32, dy: i32) -> Option<IRect> {
     // Centres ×2 pour rester en entiers.
     let centre = |r: &IRect| (r.l + r.r, r.t + r.b);
@@ -495,6 +498,7 @@ fn neighbour_screen(current: IRect, screens: &[IRect], dx: i32, dy: i32) -> Opti
 
 /// Position de `win` transportée de l'écran `from` vers `to`, à la même place
 /// relative (proportionnelle), gardée dans `to`.
+#[cfg_attr(not(windows), allow(dead_code))] // déplacement : Windows seulement
 fn carry_over(win: IRect, from: IRect, to: IRect) -> (i32, i32) {
     let place = |pos: i32, from_start: i32, from_room: i32, to_start: i32, to_room: i32| {
         let frac = if from_room > 0 {
@@ -751,6 +755,7 @@ mod tray {
     struct Tray {
         _icon: TrayIcon,
         /// Menu partagé avec le clic droit sur l'horloge.
+        #[cfg_attr(not(windows), allow(dead_code))]
         menu: Menu,
         on_top: CheckMenuItem,
         autostart: CheckMenuItem,

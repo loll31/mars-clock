@@ -1,0 +1,45 @@
+# Joint à une release l'app macOS d'une exécution « Compilation », une fois
+# qu'elle a été testée sur un Mac. C'est exactement le fichier testé qui est
+# publié : rien n'est recompilé.
+name: Publier la version Mac
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Numéro de l'exécution « Compilation » dont l'app Mac a été testée (dans son adresse : …/actions/runs/<numéro>)"
+        required: true
+      tag:
+        description: "Release cible, par exemple v1.0.2"
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.run_id }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Vérifications
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::Numéro d'exécution invalide"; exit 1; }
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Étiquette invalide"; exit 1; }
+          info=$(gh run view "$RUN_ID" --json workflowName,conclusion --jq '.workflowName + "|" + .conclusion')
+          [ "$info" = "Compilation|success" ] || { echo "::error::L'exécution $RUN_ID n'est pas une compilation réussie ($info)"; exit 1; }
+          gh release view "$TAG" >/dev/null || { echo "::error::La release $TAG n'existe pas"; exit 1; }
+
+      - name: Téléchargement de l'app testée
+        run: |
+          v="${TAG#v}"
+          gh run download "$RUN_ID" --name "mars-clock-$v-macos-universal" --dir dist
+          ls -l dist
+          test -f "dist/mars-clock-$v-macos-universal.zip" || { echo "::error::Pas d'app Mac $v dans l'exécution $RUN_ID"; exit 1; }
+
+      - name: Publication
+        run: gh release upload "$TAG" dist/*.zip --clobber

@@ -57,10 +57,24 @@ disponible… » ; un clic propose d'ouvrir la page de téléchargement. L'entr�
 téléchargé ni installé automatiquement, et aucune donnée personnelle n'est
 envoyée.
 
-Pour publier une version : changer `version` dans `Cargo.toml`, puis créer sur
-GitHub une *release* dont l'étiquette est `vX.Y.Z` (par exemple `v1.1.0`) en y
-joignant l'exécutable. La variable d'environnement `MARS_CLOCK_UPDATE_REPO`
-(`propriétaire/dépôt`) permet de tester avec un autre dépôt.
+La variable d'environnement `MARS_CLOCK_UPDATE_REPO` (`propriétaire/dépôt`)
+permet de tester avec un autre dépôt.
+
+### Publier une version
+
+1. Changer `version` dans `Cargo.toml` (par exemple `1.1.0`), compiler, valider.
+2. Pousser l'étiquette correspondante : `git tag v1.1.0 && git push origin v1.1.0`.
+3. Le workflow GitHub « Compilation » crée la release et y joint l'exe
+   Windows. Il compile aussi l'app macOS, **sans la publier** : elle reste
+   téléchargeable dans les artefacts de l'exécution (onglet *Actions*).
+4. Après l'avoir testée sur un Mac, lancer le workflow « Publier la version
+   Mac » (onglet *Actions* → *Run workflow*) avec le numéro de l'exécution et
+   l'étiquette : il joint à la release le fichier testé, sans le recompiler.
+
+Le workflow « Compilation » peut aussi être lancé à la main pour obtenir les
+deux versions sans rien publier. Chaque fichier produit porte une attestation
+de provenance GitHub, vérifiable avec
+`gh attestation verify <fichier> --repo loll31/mars-clock`.
 
 ## Langues
 
@@ -93,17 +107,26 @@ Binaire : `target/release/mars-clock.exe` (~5 Mo, aucune dépendance).
 > La config `.cargo/config.toml` règle le linker (`rust-lld` auto-contenu) et
 > `llvm-dlltool` (copie de `llvm-ar` dans `~/.cargo/bin`) pour le raw-dylib.
 
-### macOS (Tahoe ou plus récent)
+### macOS (11 ou plus récent)
+
+Sur un Mac, l'app universelle (Apple Silicon et Intel) s'assemble avec :
 
 ```
-cargo build --release          # binaire simple : target/release/mars-clock
-# ou pour générer une app « Mars Clock.app » :
-cargo install cargo-bundle
-cargo bundle --release
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+cargo build --release --target aarch64-apple-darwin
+cargo build --release --target x86_64-apple-darwin
+packaging/macos/bundle.sh      # dist/Mars Clock.app et son .zip
 ```
 
-Pour un lancement automatique à l'ouverture de session : Réglages Système →
-Général → Ouverture → ajouter l'app.
+L'app n'est pas signée par un certificat Apple Developer ID : au premier
+lancement, macOS la bloque. L'autoriser une fois dans Réglages Système →
+Confidentialité et sécurité → « Ouvrir quand même », ou lancer
+`xattr -dr com.apple.quarantine "Mars Clock.app"`.
+
+Sur macOS, l'horloge s'installe dans la barre des menus, sans icône dans le
+Dock. Ne fonctionnent pour l'instant que sous Windows : afficher / cacher la
+fenêtre (et Ctrl+Alt+R), le déplacement au clavier et le menu par clic droit
+sur l'horloge.
 
 ## Exactitude
 

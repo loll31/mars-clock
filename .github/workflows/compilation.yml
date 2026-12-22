@@ -1,0 +1,112 @@
+# Compile Windows et macOS.
+#
+# - Étiquette vX.Y.Z poussée : l'exe Windows est joint à la release (créée si
+#   besoin). L'app macOS n'est PAS publiée : elle reste un artefact de cette
+#   exécution, à télécharger et tester, puis à publier avec le workflow
+#   « Publier la version Mac ».
+# - Lancement manuel : compile les deux, sans rien publier.
+name: Compilation
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write # release
+      id-token: write # attestation de provenance
+      attestations: write
+    env:
+      # CRT liée statiquement : pas besoin du redistribuable Visual C++.
+      RUSTFLAGS: -C target-feature=+crt-static
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$v" ]; then
+            echo "::error::L'étiquette $GITHUB_REF_NAME ne correspond pas à la version $v de Cargo.toml"
+            exit 1
+          fi
+
+      - name: Tests
+        run: cargo test --release --locked
+
+      - name: Compilation
+        run: |
+          cargo build --release --locked
+          mkdir dist
+          cp target/release/mars-clock.exe "dist/mars-clock-$VERSION-windows-x64.exe"
+
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mars-clock-${{ env.VERSION }}-windows-x64
+          path: dist/*.exe
+
+      - name: Release
+        if: github.ref_type == 'tag'
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --verify-tag --generate-notes \
+              --title "Mars Clock $VERSION"
+          fi
+          gh release upload "$tag" dist/*.exe --clobber
+
+  macos:
+    runs-on: macos-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        run: echo "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_ENV"
+
+      - name: Cibles
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Tests
+        run: cargo test --release --locked
+
+      - name: Compilation
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+
+      - name: Assemblage de l'app
+        run: bash packaging/macos/bundle.sh
+
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*.zip
+
+      # Artefact seulement : jamais joint à une release depuis ce workflow.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mars-clock-${{ env.VERSION }}-macos-universal
+          path: dist/*.zip
