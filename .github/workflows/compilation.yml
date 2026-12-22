@@ -34,7 +34,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Version
         run: |
@@ -54,11 +54,11 @@ jobs:
           mkdir dist
           cp target/release/mars-clock.exe "dist/mars-clock-$VERSION-windows-x64.exe"
 
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@v4
         with:
           subject-path: dist/*.exe
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: mars-clock-${{ env.VERSION }}-windows-x64
           path: dist/*.exe
@@ -82,7 +82,7 @@ jobs:
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Version
         run: echo "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_ENV"
@@ -101,12 +101,12 @@ jobs:
       - name: Assemblage de l'app
         run: bash packaging/macos/bundle.sh
 
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@v4
         with:
           subject-path: dist/*.zip
 
       # Artefact seulement : jamais joint à une release depuis ce workflow.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: mars-clock-${{ env.VERSION }}-macos-universal
           path: dist/*.zip
