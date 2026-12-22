@@ -8,7 +8,14 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod flags;
+mod i18n;
+
+use chrono::{DateTime, Offset, Utc};
 use eframe::egui;
+use i18n::{tr, Lang};
+use global_hotkey::GlobalHotKeyManager;
+use std::sync::mpsc::{self, Receiver};
 use egui::{Align, Color32, FontId, Layout, Margin, RichText, Rounding, Stroke};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -28,7 +35,6 @@ fn msd(unix: f64) -> f64 {
 
 pub struct RoverData {
     pub name: &'static str,
-    pub site: &'static str,
     /// Longitude planétocentrique Est du site d'atterrissage (degrés).
     pub lon_east: f64,
     /// Instant d'atterrissage (SCET), secondes Unix UTC.
@@ -38,7 +44,6 @@ pub struct RoverData {
 /// Curiosity (MSL) — Gale, atterrissage 2012-08-06 05:17:57 UTC.
 pub static CURIOSITY: RoverData = RoverData {
     name: "Curiosity",
-    site: "Cratère Gale",
     lon_east: 137.4417,
     landing_unix: 1_344_230_277.0,
 };
@@ -46,7 +51,6 @@ pub static CURIOSITY: RoverData = RoverData {
 /// Perseverance (Mars 2020) — Jezero, atterrissage 2021-02-18 20:55:34 UTC.
 pub static PERSEVERANCE: RoverData = RoverData {
     name: "Perseverance",
-    site: "Cratère Jezero",
     lon_east: 77.450_88,
     landing_unix: 1_613_681_734.0,
 };
@@ -75,6 +79,7 @@ fn fmt_hms(hours: f64) -> String {
     format!("{:02}:{:02}:{:02}", total / 3600, (total / 60) % 60, total % 60)
 }
 
+#[cfg(test)]
 fn fmt_hm(hours: f64) -> String {
     let total = (hours * 3600.0) as i64;
     format!("{:02}:{:02}", total / 3600, (total / 60) % 60)
@@ -97,22 +102,116 @@ impl RoverId {
             RoverId::Perseverance => &PERSEVERANCE,
         }
     }
+
+    const ALL: [RoverId; 2] = [RoverId::Curiosity, RoverId::Perseverance];
+
+    /// Site d'atterrissage, dans la langue courante.
+    fn site(self) -> &'static str {
+        match self {
+            RoverId::Curiosity => tr().gale,
+            RoverId::Perseverance => tr().jezero,
+        }
+    }
+
+    /// « Curiosity — Cratère Gale », pour les menus.
+    fn label(self) -> String {
+        format!("{} — {}", self.data().name, self.site())
+    }
+}
+
+/// Heure affichée dans l'horloge.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+enum View {
+    /// Sol et LMST du rover choisi.
+    Rover,
+    Jpl,
+    Lanl,
+    Toulouse,
+    Utc,
+}
+
+impl View {
+    /// Ordre de Page préc. / Page suiv. (UTC n'y est pas : touche U).
+    const CYCLE: [View; 4] = [View::Rover, View::Jpl, View::Lanl, View::Toulouse];
+    /// Vues des centres, dans l'ordre de `EARTH_SITES`.
+    const SITES: [View; 3] = [View::Jpl, View::Lanl, View::Toulouse];
+
+    fn cycle(self, step: isize) -> View {
+        let n = Self::CYCLE.len() as isize;
+        match Self::CYCLE.iter().position(|&v| v == self) {
+            Some(i) => Self::CYCLE[(i as isize + step).rem_euclid(n) as usize],
+            // Depuis UTC : suivant = rover, précédent = Toulouse.
+            None if step > 0 => View::Rover,
+            None => View::Toulouse,
+        }
+    }
+
+    fn site(self) -> Option<&'static EarthSite> {
+        Self::SITES.iter().position(|&v| v == self).map(|i| &EARTH_SITES[i])
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct MarsClockApp {
     rover: RoverId,
+    /// Heure affichée (rover, centre ou UTC).
+    view: View,
     always_on_top: bool,
-    show_time_primary: bool, // Mode: true pour Heure LMST, false pour Numéro SOL
+    /// Langue choisie ; `None` = langue du système.
+    language: Option<Lang>,
+    /// Facteur d'échelle (police et fenêtre), réglé avec flèches haut/bas.
+    zoom: f32,
+    /// Premier affichage déjà traité (non persisté).
+    #[serde(skip)]
+    sized: bool,
+    /// Redimensionner la fenêtre à la prochaine image, une fois le zoom appliqué.
+    #[serde(skip)]
+    resize_pending: bool,
+    /// Raccourci global Ctrl+Alt+R ; `None` si l'enregistrement a échoué.
+    #[serde(skip)]
+    hotkey: Option<GlobalHotKeyManager>,
+    /// Icône de la zone de notification créée.
+    #[serde(skip)]
+    has_tray: bool,
+    /// Commandes envoyées par le menu de l'icône.
+    #[serde(skip)]
+    commands: Option<Receiver<Cmd>>,
+    /// Rover coché dans le menu de l'icône.
+    #[serde(skip)]
+    tray_rover: Option<RoverId>,
+    /// Langue appliquée aux menus de l'icône.
+    #[serde(skip)]
+    tray_lang: Option<Lang>,
+    /// « Premier plan » appliqué au menu.
+    #[serde(skip)]
+    tray_on_top: Option<bool>,
+}
+
+/// Commandes du menu de l'icône vers l'application.
+enum Cmd {
+    SetRover(RoverId),
+    SetView(View),
+    SetLanguage(Lang),
+    ToggleAlwaysOnTop,
 }
 
 impl Default for MarsClockApp {
     fn default() -> Self {
         Self {
             rover: RoverId::Curiosity,
+            view: View::Rover,
             always_on_top: true,
-            show_time_primary: true, // Par défaut : afficher l'heure en priorité
+            language: None,
+            zoom: 1.0,
+            sized: false,
+            resize_pending: false,
+            hotkey: None,
+            has_tray: false,
+            commands: None,
+            tray_rover: None,
+            tray_lang: None,
+            tray_on_top: None,
         }
     }
 }
@@ -120,13 +219,1103 @@ impl Default for MarsClockApp {
 impl MarsClockApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
-        cc.storage
+        // Textes non sélectionnables : ils ne captent pas les clics, toute la
+        // carte sert à déplacer la fenêtre et au clic droit.
+        cc.egui_ctx.style_mut(|s| s.interaction.selectable_labels = false);
+        let mut app: Self = cc
+            .storage
             .and_then(|s| eframe::get_value(s, eframe::APP_KEY))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        app.zoom = round_zoom(app.zoom);
+        i18n::set(app.language.unwrap_or_else(Lang::system));
+        window::init(cc);
+        app.hotkey = register_show_hotkey(cc);
+        let (tx, rx) = mpsc::channel();
+        app.has_tray = tray::create(&cc.egui_ctx, tx);
+        autostart::refresh();
+        let ctx = cc.egui_ctx.clone();
+        update::spawn_periodic(move || ctx.request_repaint());
+        app.commands = Some(rx);
+        app
+    }
+
+    fn window_level(&self) -> egui::WindowLevel {
+        if self.always_on_top {
+            egui::WindowLevel::AlwaysOnTop
+        } else {
+            egui::WindowLevel::Normal
+        }
+    }
+
+    fn set_zoom(&mut self, ctx: &egui::Context, zoom: f32) {
+        self.zoom = round_zoom(zoom);
+        ctx.set_zoom_factor(self.zoom);
+        // La taille en points est convertie avec le nouveau zoom à l'image suivante.
+        self.resize_pending = true;
+        ctx.request_repaint();
+    }
+
+    fn select_rover(&mut self, rover: RoverId) {
+        self.rover = rover;
+        self.view = View::Rover;
+    }
+
+    /// Raccourcis clavier (fenêtre active) : voir l'aide (`i18n`).
+    fn handle_keys(&mut self, ctx: &egui::Context) {
+        use egui::Key;
+        struct Pressed {
+            ctrl: bool,
+            letters: bool,
+            fine: bool,
+            left: i32,
+            right: i32,
+            up: i32,
+            down: i32,
+            page_up: i32,
+            page_down: i32,
+            plus: i32,
+            minus: i32,
+            esc: bool,
+            j: bool,
+            l: bool,
+            t: bool,
+            u: bool,
+            c: bool,
+            p: bool,
+        }
+        // num_presses compte aussi plusieurs appuis (ou répétitions) reçus dans
+        // la même image.
+        let k = ctx.input(|i| {
+            let n = |key| i.num_presses(key) as i32;
+            Pressed {
+                ctrl: i.modifiers.ctrl,
+                letters: !i.modifiers.ctrl && !i.modifiers.alt && !i.modifiers.command,
+                fine: i.modifiers.shift,
+                left: n(Key::ArrowLeft),
+                right: n(Key::ArrowRight),
+                up: n(Key::ArrowUp),
+                down: n(Key::ArrowDown),
+                page_up: n(Key::PageUp),
+                page_down: n(Key::PageDown),
+                plus: n(Key::Plus) + n(Key::Equals),
+                minus: n(Key::Minus),
+                esc: i.key_pressed(Key::Escape),
+                j: i.key_pressed(Key::J),
+                l: i.key_pressed(Key::L),
+                t: i.key_pressed(Key::T),
+                u: i.key_pressed(Key::U),
+                c: i.key_pressed(Key::C),
+                p: i.key_pressed(Key::P),
+            }
+        });
+
+        if k.page_up != k.page_down {
+            self.view = self.view.cycle((k.page_down - k.page_up) as isize);
+        }
+        if k.letters {
+            if k.j {
+                self.view = View::Jpl;
+            }
+            if k.l {
+                self.view = View::Lanl;
+            }
+            if k.t {
+                self.view = View::Toulouse;
+            }
+            if k.u {
+                self.view = View::Utc;
+            }
+            if k.c {
+                self.select_rover(RoverId::Curiosity);
+            }
+            if k.p {
+                self.select_rover(RoverId::Perseverance);
+            }
+        }
+
+        let (dx, dy) = (k.right - k.left, k.down - k.up);
+        if k.ctrl {
+            // Une flèche à la fois : écran voisin dans cette direction.
+            if dx != 0 {
+                window::move_to_screen(ctx, dx.signum(), 0);
+            } else if dy != 0 {
+                window::move_to_screen(ctx, 0, dy.signum());
+            }
+        } else if dx != 0 || dy != 0 {
+            let step = if k.fine { MOVE_STEP_FINE } else { MOVE_STEP };
+            window::move_by(ctx, dx * step, dy * step);
+        }
+
+        if k.plus != k.minus {
+            self.set_zoom(ctx, self.zoom + (k.plus - k.minus) as f32 * ZOOM_STEP);
+        }
+        // Sans raccourci global ni icône, la fenêtre cachée ne pourrait plus être réaffichée.
+        if k.esc && (self.hotkey.is_some() || self.has_tray) {
+            window::hide(ctx);
+        }
     }
 }
 
+/// Pas de déplacement de la fenêtre au clavier, en pixels (Maj : pas fin).
+const MOVE_STEP: i32 = 10;
+const MOVE_STEP_FINE: i32 = 1;
+
+const ZOOM_MIN: f32 = 0.6;
+const ZOOM_MAX: f32 = 3.0;
+const ZOOM_STEP: f32 = 0.1;
+
+fn round_zoom(zoom: f32) -> f32 {
+    ((zoom * 10.0).round() / 10.0).clamp(ZOOM_MIN, ZOOM_MAX)
+}
+
+/// Enregistre le raccourci global Ctrl+Alt+R qui réaffiche la fenêtre.
+fn register_show_hotkey(cc: &eframe::CreationContext<'_>) -> Option<GlobalHotKeyManager> {
+    use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+    use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
+
+    let manager = GlobalHotKeyManager::new().ok()?;
+    let hotkey = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyR);
+    manager.register(hotkey).ok()?;
+    let id = hotkey.id();
+    let ctx = cc.egui_ctx.clone();
+    GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
+        if e.id == id && e.state == HotKeyState::Pressed {
+            window::show(&ctx);
+        }
+    }));
+    Some(manager)
+}
+
+// ---------------------------------------------------------------------------
+// Heures sur Terre (menu de l'icône)
+// ---------------------------------------------------------------------------
+
+/// Centre de la mission, avec son fuseau (heure d'été comprise).
+pub struct EarthSite {
+    pub code: &'static str,
+    pub city: &'static str,
+    pub tz: chrono_tz::Tz,
+}
+
+const EARTH_SITES: [EarthSite; 3] = [
+    EarthSite { code: "JPL", city: "Pasadena", tz: chrono_tz::America::Los_Angeles },
+    EarthSite { code: "LANL", city: "Los Alamos", tz: chrono_tz::America::Denver },
+    EarthSite { code: "CNES", city: "Toulouse", tz: chrono_tz::Europe::Paris },
+];
+
+/// « UTC-8 », « UTC+1 », « UTC+5:30 ».
+fn utc_offset_label(offset_secs: i32) -> String {
+    let (h, m) = (offset_secs / 3600, (offset_secs.abs() % 3600) / 60);
+    if m == 0 {
+        format!("UTC{h:+}")
+    } else {
+        format!("UTC{h:+}:{m:02}")
+    }
+}
+
+fn site_offset(site: &EarthSite, now: DateTime<Utc>) -> i32 {
+    now.with_timezone(&site.tz).offset().fix().local_minus_utc()
+}
+
+/// « JPL (Pasadena)⇥16:05  (UTC-8) » ; la tabulation aligne l'heure à droite du menu.
+fn earth_clock_label(site: &EarthSite, now: DateTime<Utc>) -> String {
+    let local = now.with_timezone(&site.tz);
+    format!(
+        "{} ({})\t{}  ({})",
+        site.code,
+        site.city,
+        local.format("%H:%M"),
+        utc_offset_label(site_offset(site, now))
+    )
+}
+
+/// « Jour de l'année : 356 · Semaine : 52 » (semaine ISO 8601).
+fn doy_week_label(date: chrono::NaiveDate) -> String {
+    use chrono::Datelike;
+    tr().doy_week
+        .replace("{d}", &date.ordinal().to_string())
+        .replace("{w}", &date.iso_week().week().to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Déplacement de la fenêtre entre et dans les écrans
+// ---------------------------------------------------------------------------
+
+/// Rectangle en pixels physiques (droite et bas exclus).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IRect {
+    pub l: i32,
+    pub t: i32,
+    pub r: i32,
+    pub b: i32,
+}
+
+impl IRect {
+    fn w(&self) -> i32 {
+        self.r - self.l
+    }
+    fn h(&self) -> i32 {
+        self.b - self.t
+    }
+}
+
+/// Coin haut-gauche de `win` décalé de (dx, dy), gardé dans `area`.
+fn shift_within(win: IRect, dx: i32, dy: i32, area: IRect) -> (i32, i32) {
+    let x = (win.l + dx).clamp(area.l, (area.r - win.w()).max(area.l));
+    let y = (win.t + dy).clamp(area.t, (area.b - win.h()).max(area.t));
+    (x, y)
+}
+
+/// Écran voisin de `current` dans la direction (dx, dy) (une seule composante
+/// non nulle) : parmi les écrans situés entièrement au-delà du bord concerné,
+/// le plus proche, en préférant les écrans alignés à ceux en diagonale.
+fn neighbour_screen(current: IRect, screens: &[IRect], dx: i32, dy: i32) -> Option<IRect> {
+    // Centres ×2 pour rester en entiers.
+    let centre = |r: &IRect| (r.l + r.r, r.t + r.b);
+    let (cx, cy) = centre(&current);
+    screens
+        .iter()
+        .filter(|s| match (dx, dy) {
+            (1, _) => s.l >= current.r,
+            (-1, _) => s.r <= current.l,
+            (_, 1) => s.t >= current.b,
+            _ => s.b <= current.t,
+        })
+        .filter_map(|s| {
+            let (sx, sy) = centre(s);
+            let (ex, ey) = (sx - cx, sy - cy);
+            let along = ex * dx + ey * dy;
+            let across = if dx != 0 { ey.abs() } else { ex.abs() };
+            (along > 0).then_some((along + 2 * across, *s))
+        })
+        .min_by_key(|(score, _)| *score)
+        .map(|(_, s)| s)
+}
+
+/// Position de `win` transportée de l'écran `from` vers `to`, à la même place
+/// relative (proportionnelle), gardée dans `to`.
+fn carry_over(win: IRect, from: IRect, to: IRect) -> (i32, i32) {
+    let place = |pos: i32, from_start: i32, from_room: i32, to_start: i32, to_room: i32| {
+        let frac = if from_room > 0 {
+            ((pos - from_start) as f64 / from_room as f64).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        to_start + (frac * to_room.max(0) as f64).round() as i32
+    };
+    (
+        place(win.l, from.l, from.w() - win.w(), to.l, to.w() - win.w()),
+        place(win.t, from.t, from.h() - win.h(), to.t, to.h() - win.h()),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Visibilité de la fenêtre
+// ---------------------------------------------------------------------------
+
+/// Afficher / cacher / fermer la fenêtre, y compris depuis l'icône ou le
+/// raccourci global. Fenêtre cachée, egui ne produit plus d'images et ne traite
+/// donc plus les commandes de viewport : sous Windows on agit directement sur
+/// la fenêtre native.
+mod window {
+    use eframe::egui;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static VISIBLE: AtomicBool = AtomicBool::new(true);
+    #[cfg(windows)]
+    static HWND: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
+
+    pub fn init(_cc: &eframe::CreationContext<'_>) {
+        #[cfg(windows)]
+        if let Some(h) = super::win32::hwnd(_cc) {
+            let _ = HWND.set(h);
+        }
+    }
+
+    pub fn is_visible() -> bool {
+        #[cfg(windows)]
+        if let Some(&h) = HWND.get() {
+            return super::win32::is_visible(h);
+        }
+        VISIBLE.load(Ordering::Relaxed)
+    }
+
+    pub fn show(ctx: &egui::Context) {
+        VISIBLE.store(true, Ordering::Relaxed);
+        #[cfg(windows)]
+        if let Some(&h) = HWND.get() {
+            super::win32::show(h);
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        ctx.request_repaint();
+    }
+
+    pub fn hide(ctx: &egui::Context) {
+        VISIBLE.store(false, Ordering::Relaxed);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        ctx.request_repaint();
+    }
+
+    pub fn toggle(ctx: &egui::Context) {
+        if is_visible() {
+            hide(ctx)
+        } else {
+            show(ctx)
+        }
+    }
+
+    /// Déplace la fenêtre de (dx, dy) pixels sans sortir de la zone de travail de l'écran.
+    pub fn move_by(ctx: &egui::Context, dx: i32, dy: i32) {
+        #[cfg(windows)]
+        if let Some(&h) = HWND.get() {
+            let win = super::win32::window_rect(h);
+            let (x, y) = super::shift_within(win, dx, dy, super::win32::work_area(h));
+            super::win32::move_to(h, x, y);
+            return;
+        }
+        // Autres systèmes : via egui, limité à l'écran courant.
+        let (outer, monitor) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().monitor_size));
+        if let (Some(outer), Some(monitor)) = (outer, monitor) {
+            let ppp = ctx.pixels_per_point();
+            let max = (monitor - outer.size()).max(egui::Vec2::ZERO);
+            let pos = (outer.min + egui::vec2(dx as f32, dy as f32) / ppp)
+                .clamp(egui::Pos2::ZERO, max.to_pos2());
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
+        }
+    }
+
+    /// Envoie la fenêtre sur l'écran voisin dans la direction (dx, dy), s'il existe.
+    pub fn move_to_screen(_ctx: &egui::Context, _dx: i32, _dy: i32) {
+        #[cfg(windows)]
+        if let Some(&h) = HWND.get() {
+            let win = super::win32::window_rect(h);
+            let from = super::win32::work_area(h);
+            let screens = super::win32::work_areas();
+            if let Some(to) = super::neighbour_screen(from, &screens, _dx, _dy) {
+                let (x, y) = super::carry_over(win, from, to);
+                super::win32::move_to(h, x, y);
+            }
+        }
+    }
+
+    /// Ouvre le menu de l'icône à la position de la souris, sur la fenêtre.
+    pub fn popup_menu() {
+        #[cfg(windows)]
+        if let Some(&h) = HWND.get() {
+            super::tray::popup(h);
+        }
+    }
+
+    /// Ferme l'application proprement (préférences sauvegardées), même fenêtre cachée.
+    pub fn close(ctx: &egui::Context) {
+        #[cfg(windows)]
+        if let Some(&h) = HWND.get() {
+            super::win32::post_close(h);
+            return;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        ctx.request_repaint();
+    }
+}
+
+#[cfg(windows)]
+mod win32 {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
+        fn SetForegroundWindow(hwnd: isize) -> i32;
+        fn IsWindowVisible(hwnd: isize) -> i32;
+        fn PostMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> i32;
+        fn GetWindowRect(hwnd: isize, rect: *mut Rect) -> i32;
+        fn MonitorFromWindow(hwnd: isize, flags: u32) -> isize;
+        fn GetMonitorInfoW(monitor: isize, info: *mut MonitorInfo) -> i32;
+        fn EnumDisplayMonitors(
+            hdc: isize,
+            clip: *const Rect,
+            callback: unsafe extern "system" fn(isize, isize, *mut Rect, isize) -> i32,
+            data: isize,
+        ) -> i32;
+        fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct Rect {
+        l: i32,
+        t: i32,
+        r: i32,
+        b: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct MonitorInfo {
+        cb: u32,
+        monitor: Rect,
+        work: Rect,
+        flags: u32,
+    }
+
+    fn irect(r: Rect) -> super::IRect {
+        super::IRect { l: r.l, t: r.t, r: r.r, b: r.b }
+    }
+
+    fn monitor_work(monitor: isize) -> Option<super::IRect> {
+        let mut info = MonitorInfo { cb: std::mem::size_of::<MonitorInfo>() as u32, ..Default::default() };
+        (unsafe { GetMonitorInfoW(monitor, &mut info) } != 0).then(|| irect(info.work))
+    }
+
+    pub fn hwnd(cc: &eframe::CreationContext<'_>) -> Option<isize> {
+        match cc.window_handle().ok()?.as_raw() {
+            RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+            _ => None,
+        }
+    }
+
+    // SAFETY (fonctions ci-dessous) : handle de la fenêtre principale, valide
+    // tant que l'application tourne.
+
+    pub fn show(hwnd: isize) {
+        const SW_SHOW: i32 = 5;
+        unsafe {
+            ShowWindow(hwnd, SW_SHOW);
+            SetForegroundWindow(hwnd);
+        }
+    }
+
+    pub fn is_visible(hwnd: isize) -> bool {
+        unsafe { IsWindowVisible(hwnd) != 0 }
+    }
+
+    pub fn window_rect(hwnd: isize) -> super::IRect {
+        let mut r = Rect::default();
+        unsafe { GetWindowRect(hwnd, &mut r) };
+        irect(r)
+    }
+
+    /// Zone de travail (sans la barre des tâches) de l'écran de la fenêtre.
+    pub fn work_area(hwnd: isize) -> super::IRect {
+        const MONITOR_DEFAULTTONEAREST: u32 = 2;
+        let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+        monitor_work(monitor).unwrap_or_else(|| window_rect(hwnd))
+    }
+
+    /// Zones de travail de tous les écrans.
+    pub fn work_areas() -> Vec<super::IRect> {
+        unsafe extern "system" fn collect(monitor: isize, _: isize, _: *mut Rect, data: isize) -> i32 {
+            (*(data as *mut Vec<isize>)).push(monitor);
+            1
+        }
+        let mut monitors: Vec<isize> = Vec::new();
+        unsafe {
+            EnumDisplayMonitors(0, std::ptr::null(), collect, &mut monitors as *mut _ as isize)
+        };
+        monitors.into_iter().filter_map(monitor_work).collect()
+    }
+
+    pub fn move_to(hwnd: isize, x: i32, y: i32) {
+        const SWP_NOSIZE: u32 = 0x1;
+        const SWP_NOZORDER: u32 = 0x4;
+        const SWP_NOACTIVATE: u32 = 0x10;
+        unsafe { SetWindowPos(hwnd, 0, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
+    }
+
+    pub fn post_close(hwnd: isize) {
+        const WM_CLOSE: u32 = 0x0010;
+        unsafe {
+            PostMessageW(hwnd, WM_CLOSE, 0, 0);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Icône de la zone de notification
+// ---------------------------------------------------------------------------
+
+mod tray {
+    use super::{doy_week_label, earth_clock_label, window, Cmd, RoverId, View, EARTH_SITES};
+    use crate::i18n::{self, tr, Lang};
+    use eframe::egui;
+    use std::cell::{Cell, RefCell};
+    use std::sync::mpsc::Sender;
+    use std::sync::Arc;
+    use tray_icon::menu::{
+        CheckMenuItem, IconMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
+    };
+    use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+
+    struct Tray {
+        _icon: TrayIcon,
+        /// Menu partagé avec le clic droit sur l'horloge.
+        menu: Menu,
+        on_top: CheckMenuItem,
+        autostart: CheckMenuItem,
+        /// « Rechercher une mise à jour… » ou « Nouvelle version X disponible… ».
+        update: MenuItem,
+        rovers: Vec<(RoverId, CheckMenuItem)>,
+        earth_header: MenuItem,
+        clocks: Vec<MenuItem>,
+        /// Jour de l'année et semaine.
+        doy_week: MenuItem,
+        /// Minute (Unix) des heures affichées : on ne les réécrit qu'une fois par minute.
+        clocks_minute: Cell<i64>,
+        lang_menu: Submenu,
+        /// Langues avec leur drapeau ; la langue active est marquée d'un ✓.
+        langs: Vec<(Lang, IconMenuItem)>,
+        toggle: MenuItem,
+        help: MenuItem,
+        about: MenuItem,
+        quit: MenuItem,
+    }
+
+    // Les éléments de menu ne sont utilisables que sur le fil principal, où
+    // tournent aussi les gestionnaires d'événements.
+    thread_local! {
+        static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
+    }
+
+    fn with_tray(f: impl FnOnce(&Tray)) {
+        TRAY.with(|t| {
+            if let Some(tray) = &*t.borrow() {
+                f(tray)
+            }
+        });
+    }
+
+    /// Crée l'icône et son menu ; `false` en cas d'échec.
+    pub fn create(ctx: &egui::Context, tx: Sender<Cmd>) -> bool {
+        match build(ctx, tx) {
+            Ok(tray) => {
+                TRAY.with(|t| *t.borrow_mut() = Some(tray));
+                apply_language();
+                refresh_clocks();
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Coche le rover affiché.
+    pub fn set_rover(rover: RoverId) {
+        with_tray(|t| {
+            for (r, item) in &t.rovers {
+                item.set_checked(*r == rover);
+            }
+        });
+    }
+
+    pub fn set_always_on_top(on: bool) {
+        with_tray(|t| t.on_top.set_checked(on));
+    }
+
+    /// Affiche le menu à la position de la souris, rattaché à la fenêtre `hwnd`.
+    #[cfg(windows)]
+    pub fn popup(hwnd: isize) {
+        use tray_icon::menu::ContextMenu;
+        // Les choix sont traités par le gestionnaire d'événements du menu.
+        // SAFETY : handle de la fenêtre principale, valide.
+        with_tray(|t| unsafe {
+            t.menu.show_context_menu_for_hwnd(hwnd, None);
+        });
+    }
+
+    /// Réécrit les libellés dans la langue courante et coche celle-ci.
+    pub fn apply_language() {
+        with_tray(|t| {
+            let tx = tr();
+            for (r, item) in &t.rovers {
+                item.set_text(r.label());
+            }
+            t.earth_header.set_text(tx.earth_time);
+            t.lang_menu.set_text(tx.language);
+            // Drapeau de la langue active sur la ligne « Langue ».
+            t.lang_menu.set_icon(flag_icon(i18n::current()));
+            for (l, item) in &t.langs {
+                // Windows dessine l'icône à la place de la coche : ✓ à droite.
+                let mark = if *l == i18n::current() { "\t✓" } else { "" };
+                item.set_text(format!("{}{mark}", l.native_name()));
+            }
+            t.toggle.set_text(format!("{}\t{}", tx.show_hide, tx.hotkey));
+            t.on_top.set_text(tx.always_on_top);
+            t.autostart.set_text(tx.autostart);
+            t.help.set_text(tx.help);
+            t.about.set_text(tx.about);
+            t.quit.set_text(tx.quit);
+            t.clocks_minute.set(i64::MIN);
+        });
+        refresh_clocks();
+        refresh_update();
+    }
+
+    /// Libellé de l'entrée de mise à jour selon la dernière vérification.
+    pub fn refresh_update() {
+        with_tray(|t| {
+            let text = match crate::update::available() {
+                Some(rel) => tr().update_available.replace("{v}", &rel.version),
+                None => tr().check_update.to_string(),
+            };
+            t.update.set_text(text);
+        });
+    }
+
+    /// Met à jour les heures terrestres si la minute a changé.
+    pub fn refresh_clocks() {
+        with_tray(|t| {
+            let now = chrono::Utc::now();
+            let minute = now.timestamp().div_euclid(60);
+            if t.clocks_minute.replace(minute) != minute {
+                for (item, site) in t.clocks.iter().zip(&EARTH_SITES) {
+                    item.set_text(earth_clock_label(site, now));
+                }
+                t.doy_week.set_text(doy_week_label(chrono::Local::now().date_naive()));
+            }
+        });
+    }
+
+    fn build(ctx: &egui::Context, tx: Sender<Cmd>) -> Result<Tray, Box<dyn std::error::Error>> {
+        // Libellés posés ensuite par apply_language et refresh_clocks.
+        let rovers: Vec<(RoverId, CheckMenuItem)> = RoverId::ALL
+            .iter()
+            .map(|&r| (r, CheckMenuItem::new(r.label(), true, false, None)))
+            .collect();
+        let earth_header = MenuItem::new("-", false, None);
+        let clocks: Vec<MenuItem> =
+            EARTH_SITES.iter().map(|_| MenuItem::new("-", true, None)).collect();
+        let doy_week = MenuItem::new("-", false, None);
+        let langs: Vec<(Lang, IconMenuItem)> = Lang::ALL
+            .iter()
+            .map(|&l| (l, IconMenuItem::new(l.native_name(), true, flag_icon(l), None)))
+            .collect();
+        let lang_menu = Submenu::new("-", true);
+        for (_, item) in &langs {
+            lang_menu.append(item)?;
+        }
+        let toggle = MenuItem::new("-", true, None);
+        let on_top = CheckMenuItem::new("-", true, false, None);
+        let autostart = CheckMenuItem::new("-", true, crate::autostart::is_enabled(), None);
+        let update = MenuItem::new("-", true, None);
+        let help = MenuItem::new("-", true, None);
+        let about = MenuItem::new("-", true, None);
+        let quit = MenuItem::new("-", true, None);
+
+        let menu = Menu::new();
+        for (_, item) in &rovers {
+            menu.append(item)?;
+        }
+        menu.append(&PredefinedMenuItem::separator())?;
+        menu.append(&earth_header)?;
+        for item in &clocks {
+            menu.append(item)?;
+        }
+        menu.append(&doy_week)?;
+        menu.append_items(&[
+            &PredefinedMenuItem::separator(),
+            &lang_menu,
+            &toggle,
+            &on_top,
+            &autostart,
+            &PredefinedMenuItem::separator(),
+            &help,
+            &about,
+            &update,
+            &PredefinedMenuItem::separator(),
+            &quit,
+        ])?;
+
+        let rover_ids: Vec<_> = rovers.iter().map(|(r, i)| (i.id().clone(), *r)).collect();
+        let lang_ids: Vec<_> = langs.iter().map(|(l, i)| (i.id().clone(), *l)).collect();
+        let clock_ids: Vec<_> = clocks.iter().map(|i| i.id().clone()).collect();
+        let on_top_id = on_top.id().clone();
+        let (autostart_id, update_id) = (autostart.id().clone(), update.id().clone());
+        let (toggle_id, help_id, about_id, quit_id) = (
+            toggle.id().clone(),
+            help.id().clone(),
+            about.id().clone(),
+            quit.id().clone(),
+        );
+        let menu_ctx = ctx.clone();
+        MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| {
+            let id = e.id();
+            if let Some(&(_, r)) = rover_ids.iter().find(|(i, _)| i == id) {
+                set_rover(r);
+                let _ = tx.send(Cmd::SetRover(r));
+                menu_ctx.request_repaint();
+            } else if let Some(n) = clock_ids.iter().position(|i| i == id) {
+                // Clic sur l'heure d'un centre : l'afficher dans l'horloge.
+                let _ = tx.send(Cmd::SetView(View::SITES[n]));
+                menu_ctx.request_repaint();
+            } else if let Some(&(_, l)) = lang_ids.iter().find(|(i, _)| i == id) {
+                i18n::set(l);
+                apply_language();
+                let _ = tx.send(Cmd::SetLanguage(l));
+                menu_ctx.request_repaint();
+            } else if id == &toggle_id {
+                window::toggle(&menu_ctx);
+            } else if id == &autostart_id {
+                crate::autostart::set(!crate::autostart::is_enabled());
+                // La coche suit l'état réel (au cas où l'écriture aurait échoué).
+                with_tray(|t| t.autostart.set_checked(crate::autostart::is_enabled()));
+            } else if id == &update_id {
+                let ctx = menu_ctx.clone();
+                let on_result = move || ctx.request_repaint();
+                match crate::update::available() {
+                    Some(rel) => {
+                        std::thread::spawn(move || crate::update::offer(&rel));
+                    }
+                    None => crate::update::check_now_interactive(on_result),
+                }
+            } else if id == &on_top_id {
+                let _ = tx.send(Cmd::ToggleAlwaysOnTop);
+                menu_ctx.request_repaint();
+            } else if id == &help_id {
+                super::show_info(tr().help_title, tr().help_text.to_string());
+            } else if id == &about_id {
+                let text = super::about_text();
+                super::show_info(tr().about_title, text);
+            } else if id == &quit_id {
+                window::close(&menu_ctx);
+            }
+        })));
+
+        // Clic gauche : afficher / cacher ; clic droit : menu. Chaque événement
+        // (survol, clic) arrive avant l'ouverture du menu : on y met les heures à
+        // jour, même fenêtre cachée.
+        let click_ctx = ctx.clone();
+        TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
+            refresh_clocks();
+            refresh_update();
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = e
+            {
+                window::toggle(&click_ctx);
+            }
+        }));
+
+        let icon = TrayIconBuilder::new()
+            .with_menu(Box::new(menu.clone()))
+            .with_menu_on_left_click(false)
+            .with_tooltip("Mars Clock")
+            .with_icon(mars_icon()?)
+            .build()?;
+        Ok(Tray {
+            _icon: icon,
+            menu,
+            on_top,
+            autostart,
+            update,
+            rovers,
+            earth_header,
+            clocks,
+            doy_week,
+            clocks_minute: Cell::new(i64::MIN),
+            lang_menu,
+            langs,
+            toggle,
+            help,
+            about,
+            quit,
+        })
+    }
+
+    /// Drapeau 16 × 16 (taille des icônes de menu sous Windows).
+    fn flag_icon(lang: Lang) -> Option<tray_icon::menu::Icon> {
+        tray_icon::menu::Icon::from_rgba(crate::flags::flag_rgba(lang, 16), 16, 16).ok()
+    }
+
+    /// Petite planète orange dessinée à la volée (32×32, bord anti-aliasé).
+    fn mars_icon() -> Result<Icon, tray_icon::BadIcon> {
+        const N: u32 = 32;
+        let c = (N as f32 - 1.0) / 2.0;
+        let radius = 14.5;
+        let mut rgba = Vec::with_capacity((N * N * 4) as usize);
+        for y in 0..N {
+            for x in 0..N {
+                let (dx, dy) = (x as f32 - c, y as f32 - c);
+                let d = (dx * dx + dy * dy).sqrt();
+                let alpha = ((radius - d + 0.5).clamp(0.0, 1.0) * 255.0) as u8;
+                // Éclairage venant du haut à gauche.
+                let light = ((dx + 6.0).powi(2) + (dy + 6.0).powi(2)).sqrt() / (2.0 * radius);
+                let mut k = (1.0 - light).clamp(0.35, 1.0);
+                // Deux cratères plus sombres.
+                if ((dx - 4.0).powi(2) + (dy - 3.0).powi(2)).sqrt() < 3.5
+                    || ((dx + 5.0).powi(2) + (dy - 6.0).powi(2)).sqrt() < 2.0
+                {
+                    k *= 0.75;
+                }
+                rgba.extend_from_slice(&[
+                    (232.0 * k) as u8,
+                    (110.0 * k) as u8,
+                    (52.0 * k) as u8,
+                    alpha,
+                ]);
+            }
+        }
+        Icon::from_rgba(rgba, N, N)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Lancement à l'ouverture de session
+// ---------------------------------------------------------------------------
+
+/// Lancement automatique : clé « Run » du registre utilisateur sous Windows,
+/// LaunchAgent sous macOS. L'état réel est lu dans le système, pas mémorisé.
+mod autostart {
+    use auto_launch::{AutoLaunch, AutoLaunchBuilder, MacOSLaunchMode};
+
+    fn launcher() -> Option<AutoLaunch> {
+        let exe = std::env::current_exe().ok()?;
+        AutoLaunchBuilder::new()
+            .set_app_name("Mars Clock")
+            .set_app_path(exe.to_str()?)
+            .set_macos_launch_mode(MacOSLaunchMode::LaunchAgent)
+            .build()
+            .ok()
+    }
+
+    pub fn is_enabled() -> bool {
+        launcher().and_then(|l| l.is_enabled().ok()).unwrap_or(false)
+    }
+
+    pub fn set(enabled: bool) {
+        if let Some(l) = launcher() {
+            let _ = if enabled { l.enable() } else { l.disable() };
+        }
+    }
+
+    /// Si l'option est active, réécrit l'entrée avec le chemin actuel de
+    /// l'exécutable (au cas où il aurait été déplacé).
+    pub fn refresh() {
+        if is_enabled() {
+            set(true);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Vérification d'une nouvelle version (GitHub Releases)
+// ---------------------------------------------------------------------------
+
+mod update {
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    /// Dépôt GitHub dont on lit la dernière « release ».
+    pub const REPO: &str = "loll31/mars-clock";
+
+    /// Dépôt surveillé ; la variable d'environnement `MARS_CLOCK_UPDATE_REPO`
+    /// (« propriétaire/dépôt ») permet de tester ou de suivre un fork.
+    fn repo() -> String {
+        std::env::var("MARS_CLOCK_UPDATE_REPO").unwrap_or_else(|_| REPO.to_string())
+    }
+    /// Vérification automatique : peu après le lancement, puis une fois par jour.
+    const FIRST_CHECK: Duration = Duration::from_secs(10);
+    const CHECK_EVERY: Duration = Duration::from_secs(24 * 3600);
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Release {
+        pub version: String,
+        pub url: String,
+    }
+
+    pub enum Outcome {
+        UpToDate,
+        Newer(Release),
+        /// Aucune release publiée (dépôt vide ou absent).
+        NoRelease,
+        Error(String),
+    }
+
+    /// Dernière version plus récente trouvée, lue par le menu.
+    static AVAILABLE: Mutex<Option<Release>> = Mutex::new(None);
+
+    pub fn available() -> Option<Release> {
+        AVAILABLE.lock().ok()?.clone()
+    }
+
+    /// « v1.2.3 » ou « 1.2.3 » → (1, 2, 3) ; un suffixe « -beta » est ignoré.
+    pub fn parse_version(s: &str) -> Option<(u64, u64, u64)> {
+        let core = s.trim().trim_start_matches(['v', 'V']).split(['-', '+']).next()?;
+        let mut parts = core.split('.').map(|p| p.parse::<u64>());
+        let major = parts.next()?.ok()?;
+        let minor = parts.next().unwrap_or(Ok(0)).ok()?;
+        let patch = parts.next().unwrap_or(Ok(0)).ok()?;
+        Some((major, minor, patch))
+    }
+
+    pub fn is_newer(latest: &str, current: &str) -> bool {
+        match (parse_version(latest), parse_version(current)) {
+            (Some(l), Some(c)) => l > c,
+            _ => false,
+        }
+    }
+
+    /// Interroge l'API GitHub. Rien n'est envoyé hormis l'en-tête User-Agent
+    /// « mars-clock/<version> » exigé par GitHub.
+    pub fn check() -> Outcome {
+        #[derive(serde::Deserialize)]
+        struct ApiRelease {
+            tag_name: String,
+            html_url: String,
+        }
+        let tls = ureq::tls::TlsConfig::builder()
+            .provider(ureq::tls::TlsProvider::NativeTls)
+            .build();
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .tls_config(tls)
+            .timeout_global(Some(Duration::from_secs(15)))
+            .build()
+            .into();
+        let url = format!("https://api.github.com/repos/{}/releases/latest", repo());
+        let response = agent
+            .get(&url)
+            .header("User-Agent", concat!("mars-clock/", env!("CARGO_PKG_VERSION")))
+            .header("Accept", "application/vnd.github+json")
+            .call();
+        let outcome = match response {
+            Ok(mut r) => match r.body_mut().read_json::<ApiRelease>() {
+                Ok(rel) if is_newer(&rel.tag_name, env!("CARGO_PKG_VERSION")) => {
+                    Outcome::Newer(Release {
+                        version: rel.tag_name.trim_start_matches(['v', 'V']).to_string(),
+                        url: rel.html_url,
+                    })
+                }
+                Ok(_) => Outcome::UpToDate,
+                Err(e) => Outcome::Error(e.to_string()),
+            },
+            Err(ureq::Error::StatusCode(404)) => Outcome::NoRelease,
+            Err(e) => Outcome::Error(e.to_string()),
+        };
+        if let Ok(mut slot) = AVAILABLE.lock() {
+            match &outcome {
+                Outcome::Newer(rel) => *slot = Some(rel.clone()),
+                Outcome::UpToDate | Outcome::NoRelease => *slot = None,
+                Outcome::Error(_) => {}
+            }
+        }
+        outcome
+    }
+
+    /// Vérification automatique en tâche de fond ; `on_result` est appelé
+    /// après chaque vérification (pour rafraîchir le menu).
+    pub fn spawn_periodic(on_result: impl Fn() + Send + 'static) {
+        std::thread::spawn(move || {
+            std::thread::sleep(FIRST_CHECK);
+            loop {
+                check();
+                on_result();
+                std::thread::sleep(CHECK_EVERY);
+            }
+        });
+    }
+
+    /// Vérification demandée depuis le menu : résultat affiché dans une boîte.
+    pub fn check_now_interactive(on_result: impl Fn() + Send + 'static) {
+        std::thread::spawn(move || {
+            let tx = crate::i18n::tr();
+            let current = env!("CARGO_PKG_VERSION");
+            let outcome = check();
+            on_result();
+            match outcome {
+                Outcome::Newer(rel) => offer(&rel),
+                Outcome::UpToDate => {
+                    crate::show_info_blocking(tx.update_title, tx.up_to_date.replace("{v}", current))
+                }
+                Outcome::NoRelease => crate::show_info_blocking(tx.update_title, tx.no_release.into()),
+                Outcome::Error(e) => {
+                    crate::show_info_blocking(tx.update_title, tx.update_error.replace("{e}", &e))
+                }
+            }
+        });
+    }
+
+    /// Propose d'ouvrir la page de la nouvelle version (bloquant : à appeler
+    /// hors du fil de l'interface).
+    pub fn offer(rel: &Release) {
+        let tx = crate::i18n::tr();
+        let text = tx
+            .update_prompt
+            .replace("{new}", &rel.version)
+            .replace("{cur}", env!("CARGO_PKG_VERSION"));
+        if crate::ask_yes_no(tx.update_title, text) {
+            crate::open_url(&rel.url);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Aide et À propos
+// ---------------------------------------------------------------------------
+
+/// Nom de cette version.
+const VERSION_NAME: &str = "Chambeyron";
+const COPYRIGHT: &str = "© 2026 CNES FOCSE MCO";
+
+/// Texte de « À propos » : version, nom de version et copyright.
+fn about_text() -> String {
+    let version = format!("{} « {VERSION_NAME} »", env!("CARGO_PKG_VERSION"));
+    format!("{}\n\n{COPYRIGHT}", tr().about_text.replace("{v}", &version))
+}
+
+/// Boîte de dialogue d'information. Sous Windows elle tourne sur son propre
+/// fil pour ne pas figer l'horloge.
+/// Boîte d'information bloquante (pour un fil de travail).
+fn show_info_blocking(title: &str, text: String) {
+    rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Info)
+        .set_title(title)
+        .set_description(text)
+        .set_buttons(rfd::MessageButtons::Ok)
+        .show();
+}
+
+/// Question Oui / Non bloquante (pour un fil de travail).
+fn ask_yes_no(title: &str, text: String) -> bool {
+    let answer = rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Info)
+        .set_title(title)
+        .set_description(text)
+        .set_buttons(rfd::MessageButtons::YesNo)
+        .show();
+    answer == rfd::MessageDialogResult::Yes
+}
+
+/// Ouvre une adresse dans le navigateur par défaut.
+fn open_url(url: &str) {
+    #[cfg(windows)]
+    let program = "explorer";
+    #[cfg(target_os = "macos")]
+    let program = "open";
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let program = "xdg-open";
+    let _ = std::process::Command::new(program).arg(url).spawn();
+}
+
+fn show_info(title: &'static str, text: String) {
+    let dialog = move || {
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Info)
+            .set_title(title)
+            .set_description(text)
+            .set_buttons(rfd::MessageButtons::Ok)
+            .show();
+    };
+    #[cfg(windows)]
+    std::thread::spawn(dialog);
+    #[cfg(not(windows))]
+    dialog();
+}
+
 const ACCENT: Color32 = Color32::from_rgb(232, 125, 62); // orange martien
+/// Taille du widget en points, à zoom 1 (la taille persistée par eframe est ignorée).
+const WINDOW_SIZE: [f32; 2] = [340.0, 84.0];
+
 const DIM: Color32 = Color32::from_rgb(154, 134, 125);
 const FAINT: Color32 = Color32::from_rgb(110, 95, 88);
 
@@ -139,14 +1328,46 @@ impl eframe::App for MarsClockApp {
         eframe::set_value(storage, eframe::APP_KEY, self);
     }
 
+    /// Sauvegarde fréquente des réglages (rover, langue, taille, position),
+    /// en plus de celle faite à la fermeture.
+    fn auto_save_interval(&self) -> Duration {
+        Duration::from_secs(5)
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let unix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_secs_f64();
+        let utc = chrono::Utc::now();
+
+        if !self.sized {
+            // Premier affichage : applique les réglages mémorisés.
+            self.sized = true;
+            self.set_zoom(ctx, self.zoom);
+            ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(self.window_level()));
+        } else if self.resize_pending {
+            self.resize_pending = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(WINDOW_SIZE.into()));
+        }
+        let commands: Vec<Cmd> = match &self.commands {
+            Some(rx) => rx.try_iter().collect(),
+            None => Vec::new(),
+        };
+        for cmd in commands {
+            match cmd {
+                Cmd::SetRover(r) => self.select_rover(r),
+                Cmd::SetView(v) => self.view = v,
+                Cmd::SetLanguage(l) => self.language = Some(l),
+                Cmd::ToggleAlwaysOnTop => {
+                    self.always_on_top = !self.always_on_top;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(self.window_level()));
+                }
+            }
+        }
+        self.handle_keys(ctx);
         let rd = self.rover.data();
         let mt = mars_time(unix, rd);
-        let utc = chrono::Utc::now();
 
         let card = egui::Frame::none()
             .fill(Color32::from_rgb(24, 17, 14))
@@ -155,141 +1376,107 @@ impl eframe::App for MarsClockApp {
             .inner_margin(Margin::symmetric(16.0, 12.0));
 
         egui::CentralPanel::default().frame(card).show(ctx, |ui| {
-            // Fond interactif : déplacement de la fenêtre + menu contextuel.
-            let bg = ui.interact(
-                ui.max_rect(),
-                egui::Id::new("window-drag"),
-                egui::Sense::click_and_drag(),
-            );
-            if bg.drag_started() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-            }
-            bg.context_menu(|ui| {
-                ui.label(RichText::new("Rover").small().color(DIM));
-                if ui
-                    .radio_value(&mut self.rover, RoverId::Curiosity, "Curiosity — Gale")
-                    .clicked()
-                    || ui
-                        .radio_value(
-                            &mut self.rover,
-                            RoverId::Perseverance,
-                            "Perseverance — Jezero",
-                        )
-                        .clicked()
-                {
-                    ui.close_menu();
+            // Contenu selon la vue : (titre, lieu, coin droit, étiquette, heure).
+            let utc_hm = format!("UTC {}", utc.format("%H:%M"));
+            let (title, place, corner, tag, time) = match self.view {
+                View::Rover => (
+                    rd.name.to_string(),
+                    self.rover.site().to_string(),
+                    utc_hm,
+                    format!("SOL {}", mt.sol),
+                    fmt_hms(mt.lmst_hours),
+                ),
+                View::Utc => (
+                    "UTC".to_string(),
+                    tr().utc_name.to_string(),
+                    utc.format("%Y-%m-%d").to_string(),
+                    "UTC".to_string(),
+                    utc.format("%H:%M:%S").to_string(),
+                ),
+                site_view => {
+                    let site = site_view.site().expect("vue d'un centre");
+                    let local = utc.with_timezone(&site.tz);
+                    (
+                        site.code.to_string(),
+                        site.city.to_string(),
+                        utc_hm,
+                        utc_offset_label(site_offset(site, utc)),
+                        local.format("%H:%M:%S").to_string(),
+                    )
                 }
-                ui.separator();
-                if ui
-                    .checkbox(&mut self.always_on_top, "Toujours au premier plan")
-                    .clicked()
-                {
-                    let level = if self.always_on_top {
-                        egui::WindowLevel::AlwaysOnTop
-                    } else {
-                        egui::WindowLevel::Normal
-                    };
-                    ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
-                    ui.close_menu();
-                }
-                ui.separator();
-                // Nouveau : Toggle de l'affichage primaire (SOL vs Heure)
-                if ui
-                    .radio_value(&mut self.show_time_primary, true, "Afficher l'Heure LMST en priorité")
-                    .clicked()
-                    || ui
-                        .radio_value(
-                            &mut self.show_time_primary,
-                            false,
-                            "Afficher le Numéro SOL en priorité",
-                        )
-                        .clicked()
-                {
-                    ui.close_menu();
-                }
-                ui.separator();
-                if ui.button("Quitter").clicked() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            });
+            };
 
-            // En-tête : pastille Mars + nom du rover | SOL à droite.
+            // Ligne 1 : pastille + rover ou centre | lieu | coin droit.
             ui.horizontal(|ui| {
                 let (dot, _) =
                     ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
                 ui.painter().circle_filled(dot.center(), 4.5, ACCENT);
                 ui.label(
-                    RichText::new(rd.name)
+                    RichText::new(title)
                         .color(Color32::from_rgb(235, 220, 210))
-                        .size(15.0)
+                        .size(14.0)
                         .strong(),
                 );
+                ui.label(RichText::new(format!("|  {place}")).size(12.0).color(DIM));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if self.show_time_primary {
-                        // Mode LMST: Affiche uniquement SOL pour garder la structure simple.
-                        ui.label(
-                            RichText::new(format!("SOL {}", mt.sol))
-                                .color(ACCENT)
-                                .size(14.0)
-                                .strong(),
-                        );
-                    } else {
-                        // Mode SOL: Affiche SOL et LMST (horloge secondaire).
-                        ui.label(
-                            RichText::new(format!("SOL {}", mt.sol))
-                                .color(ACCENT)
-                                .size(14.0)
-                                .strong(),
-                        );
-                        ui.label(
-                            RichText::new(format!(" | LMST {}", fmt_hm(mt.lmst_hours)))
-                                .color(DIM)
-                                .size(10.5),
-                        );
-                    }
+                    ui.label(RichText::new(corner).size(12.0).color(FAINT));
                 });
             });
 
-            ui.add_space(2.0);
+            ui.add_space(4.0);
 
-            // Heure LMST ou Numéro SOL, grand format.
+            // Ligne 2 : étiquette (SOL ####, UTC±X) et heure, centrées.
             ui.vertical_centered(|ui| {
-                if self.show_time_primary {
-                    // Afficher l'heure LMST
-                    ui.label(
-                        RichText::new(fmt_hms(mt.lmst_hours))
-                            .font(FontId::monospace(40.0))
-                            .color(Color32::from_rgb(245, 230, 220)),
-                    );
-                    ui.label(RichText::new("LMST — heure solaire moyenne locale").size(10.5).color(DIM));
-                } else {
-                    // Afficher le Numéro SOL
-                    ui.label(
-                        RichText::new(format!("{}", mt.sol)) // Afficher uniquement le nombre
-                            .font(FontId::monospace(28.0))
-                            .color(Color32::from_rgb(245, 230, 220)),
-                    );
-                    ui.label(RichText::new("Numéro Sol (SOL) Marsien").size(10.5).color(DIM));
-                }
+                let font = FontId::monospace(26.0);
+                let mut job = egui::text::LayoutJob::default();
+                job.append(
+                    &format!("{tag}  "),
+                    0.0,
+                    egui::TextFormat::simple(font.clone(), ACCENT),
+                );
+                job.append(
+                    &time,
+                    0.0,
+                    egui::TextFormat::simple(font, Color32::from_rgb(245, 230, 220)),
+                );
+                ui.add(egui::Label::new(job).extend());
             });
 
-            ui.add_space(6.0);
-
-            // Pied : site, MTC, heure Terre.
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(rd.site).size(10.5).color(FAINT));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(format!("MTC {}  ·  UTC {}",
-                            fmt_hm(mt.mtc_hours),
-                            utc.format("%H:%M")
-                        ))
-                        .size(10.5)
-                        .color(FAINT),
-                    );
-                });
-            });
+            // Zone interactive sur toute la carte : déplacement + clic droit.
+            // Déclarée après le contenu pour passer au-dessus des textes.
+            let bg = ui.interact(
+                ui.max_rect(),
+                egui::Id::new("window-drag"),
+                egui::Sense::click_and_drag(),
+            );
+            // Bouton gauche seulement : avec le droit, le déplacement natif
+            // avalerait le clic du menu.
+            if bg.drag_started_by(egui::PointerButton::Primary) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            // Clic droit : même menu natif que l'icône de notification (un menu
+            // egui serait coupé par la petite fenêtre).
+            if bg.secondary_clicked() {
+                window::popup_menu();
+            }
         });
+
+        // Le rover a pu changer au clavier ou par le clic droit.
+        if self.tray_rover != Some(self.rover) {
+            self.tray_rover = Some(self.rover);
+            tray::set_rover(self.rover);
+        }
+        // La langue a pu changer par le clic droit.
+        if self.tray_lang != Some(i18n::current()) {
+            self.tray_lang = Some(i18n::current());
+            tray::apply_language();
+        }
+        if self.tray_on_top != Some(self.always_on_top) {
+            self.tray_on_top = Some(self.always_on_top);
+            tray::set_always_on_top(self.always_on_top);
+        }
+        tray::refresh_clocks();
+        tray::refresh_update();
 
         // Horloge à la seconde : rafraîchissement 4x/s suffit.
         ctx.request_repaint_after(Duration::from_millis(250));
@@ -299,8 +1486,9 @@ impl eframe::App for MarsClockApp {
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([270.0, 132.0])
+            .with_inner_size(WINDOW_SIZE)
             .with_decorations(false)
+            .with_taskbar(false) // présent seulement dans la zone de notification
             .with_transparent(true)
             .with_resizable(false)
             .with_window_level(egui::WindowLevel::AlwaysOnTop),
@@ -367,5 +1555,112 @@ mod tests {
         let b = mars_time(t0 + sol_s, &CURIOSITY);
         assert_eq!(b.sol, a.sol + 1);
         assert!((b.lmst_hours - a.lmst_hours).abs() < 0.0001);
+    }
+
+    #[test]
+    fn earth_clocks_follow_daylight_saving() {
+        let label = |i: usize, t: f64| {
+            let now = chrono::DateTime::from_timestamp(t as i64, 0).unwrap();
+            earth_clock_label(&EARTH_SITES[i], now)
+        };
+        // Hiver : 21 déc 2026 12:00 UTC.
+        let winter = unix(2026, 12, 21, 12, 0, 0);
+        assert_eq!(label(0, winter), "JPL (Pasadena)\t04:00  (UTC-8)");
+        assert_eq!(label(1, winter), "LANL (Los Alamos)\t05:00  (UTC-7)");
+        assert_eq!(label(2, winter), "CNES (Toulouse)\t13:00  (UTC+1)");
+        // Été : 1er juil 2026 12:00 UTC.
+        let summer = unix(2026, 7, 1, 12, 0, 0);
+        assert_eq!(label(0, summer), "JPL (Pasadena)\t05:00  (UTC-7)");
+        assert_eq!(label(1, summer), "LANL (Los Alamos)\t06:00  (UTC-6)");
+        assert_eq!(label(2, summer), "CNES (Toulouse)\t14:00  (UTC+2)");
+        assert_eq!(utc_offset_label(19800), "UTC+5:30");
+    }
+
+    #[test]
+    fn day_of_year_and_iso_week() {
+        crate::i18n::set(crate::i18n::Lang::En);
+        let d = |y, m, j| chrono::NaiveDate::from_ymd_opt(y, m, j).unwrap();
+        assert_eq!(doy_week_label(d(2026, 12, 22)), "Day of year: 356 · Week: 52");
+        // 1er janvier 2027 (vendredi) : semaine 53 de l'année ISO 2026.
+        assert_eq!(doy_week_label(d(2027, 1, 1)), "Day of year: 1 · Week: 53");
+        assert_eq!(doy_week_label(d(2024, 12, 31)), "Day of year: 366 · Week: 1");
+    }
+
+    #[test]
+    fn view_cycle() {
+        assert_eq!(View::Rover.cycle(1), View::Jpl);
+        assert_eq!(View::Toulouse.cycle(1), View::Rover);
+        assert_eq!(View::Rover.cycle(-1), View::Toulouse);
+        assert_eq!(View::Utc.cycle(1), View::Rover);
+        assert_eq!(View::Utc.cycle(-1), View::Toulouse);
+    }
+
+    #[test]
+    fn keyboard_move_stays_on_screen() {
+        let area = IRect { l: 0, t: 0, r: 1920, b: 1040 };
+        let win = IRect { l: 1500, t: 10, r: 1840, b: 94 };
+        assert_eq!(shift_within(win, 10, 0, area), (1510, 10));
+        assert_eq!(shift_within(win, 500, -50, area), (1580, 0));
+        let win = IRect { l: 5, t: 950, r: 345, b: 1034 };
+        assert_eq!(shift_within(win, -10, 10, area), (0, 956));
+    }
+
+    #[test]
+    fn neighbour_screens() {
+        let main = IRect { l: 0, t: 0, r: 1920, b: 1040 };
+        let right = IRect { l: 1920, t: 0, r: 4480, b: 1400 };
+        let above = IRect { l: 200, t: -1080, r: 2120, b: 0 };
+        let left_low = IRect { l: -1280, t: 300, r: 0, b: 1324 };
+        let all = [main, right, above, left_low];
+        assert_eq!(neighbour_screen(main, &all, 1, 0), Some(right));
+        assert_eq!(neighbour_screen(main, &all, 0, -1), Some(above));
+        assert_eq!(neighbour_screen(main, &all, -1, 0), Some(left_low));
+        assert_eq!(neighbour_screen(main, &all, 0, 1), None);
+        assert_eq!(neighbour_screen(right, &all, -1, 0), Some(main));
+        assert_eq!(neighbour_screen(main, &[main], 1, 0), None);
+        // Même place relative : coin bas-droit → coin bas-droit.
+        let win = IRect { l: 1580, t: 956, r: 1920, b: 1040 };
+        assert_eq!(carry_over(win, main, right), (4140, 1316));
+    }
+
+    /// Instants exacts des changements d'heure 2027 : une seconde avant, puis à l'instant.
+    #[test]
+    fn earth_clocks_at_dst_transitions() {
+        let at = |i: usize, y, mo, d, h, mi, sec| {
+            let now = chrono::DateTime::from_timestamp(unix(y, mo, d, h, mi, sec) as i64, 0).unwrap();
+            earth_clock_label(&EARTH_SITES[i], now)
+        };
+        // États-Unis, passage à l'heure d'été : dimanche 14 mars 2027, 2 h locales.
+        assert_eq!(at(0, 2027, 3, 14, 9, 59, 59), "JPL (Pasadena)\t01:59  (UTC-8)");
+        assert_eq!(at(0, 2027, 3, 14, 10, 0, 0), "JPL (Pasadena)\t03:00  (UTC-7)");
+        assert_eq!(at(1, 2027, 3, 14, 8, 59, 59), "LANL (Los Alamos)\t01:59  (UTC-7)");
+        assert_eq!(at(1, 2027, 3, 14, 9, 0, 0), "LANL (Los Alamos)\t03:00  (UTC-6)");
+        // Entre les deux passages, la France est encore à l'heure d'hiver.
+        assert_eq!(at(2, 2027, 3, 20, 12, 0, 0), "CNES (Toulouse)\t13:00  (UTC+1)");
+        // Europe, heure d'été : dimanche 28 mars 2027, 1 h UTC.
+        assert_eq!(at(2, 2027, 3, 28, 0, 59, 59), "CNES (Toulouse)\t01:59  (UTC+1)");
+        assert_eq!(at(2, 2027, 3, 28, 1, 0, 0), "CNES (Toulouse)\t03:00  (UTC+2)");
+        // Europe, retour à l'heure d'hiver : dimanche 31 octobre 2027, 1 h UTC.
+        assert_eq!(at(2, 2027, 10, 31, 0, 59, 59), "CNES (Toulouse)\t02:59  (UTC+2)");
+        assert_eq!(at(2, 2027, 10, 31, 1, 0, 0), "CNES (Toulouse)\t02:00  (UTC+1)");
+        // États-Unis, heure d'hiver : dimanche 7 novembre 2027, 2 h locales (heure d'été).
+        assert_eq!(at(0, 2027, 11, 7, 8, 59, 59), "JPL (Pasadena)\t01:59  (UTC-7)");
+        assert_eq!(at(0, 2027, 11, 7, 9, 0, 0), "JPL (Pasadena)\t01:00  (UTC-8)");
+        assert_eq!(at(1, 2027, 11, 7, 7, 59, 59), "LANL (Los Alamos)\t01:59  (UTC-6)");
+        assert_eq!(at(1, 2027, 11, 7, 8, 0, 0), "LANL (Los Alamos)\t01:00  (UTC-7)");
+    }
+
+    #[test]
+    fn version_comparison() {
+        use update::{is_newer, parse_version};
+        assert_eq!(parse_version("v1.2.3"), Some((1, 2, 3)));
+        assert_eq!(parse_version("2.0"), Some((2, 0, 0)));
+        assert_eq!(parse_version("1.1.0-beta"), Some((1, 1, 0)));
+        assert_eq!(parse_version("chambeyron"), None);
+        assert!(is_newer("v1.0.1", "1.0.0"));
+        assert!(is_newer("1.10.0", "1.9.9"));
+        assert!(!is_newer("v1.0.0", "1.0.0"));
+        assert!(!is_newer("0.9.0", "1.0.0"));
+        assert!(!is_newer("n/a", "1.0.0"));
     }
 }
