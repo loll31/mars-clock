@@ -28,6 +28,9 @@ lipo -create -output "$APP/Contents/MacOS/mars-clock" \
 cargo run --release --locked --target "$HOST" --example iconset -- "$OUT/AppIcon.iconset"
 iconutil -c icns -o "$APP/Contents/Resources/AppIcon.icns" "$OUT/AppIcon.iconset"
 
+# Avis de licence, à fournir avec chaque copie.
+cp LICENSE THIRD-PARTY-LICENSES.txt "$APP/Contents/Resources/"
+
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -45,7 +48,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
     <!-- Pas d'icône dans le Dock : l'horloge vit dans la barre des menus. -->
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
-    <key>NSHumanReadableCopyright</key><string>© 2026 CNES FOCSE MCO</string>
+    <key>NSHumanReadableCopyright</key><string>© 2026 Laurent JR</string>
 </dict>
 </plist>
 EOF

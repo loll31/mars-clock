@@ -5,12 +5,22 @@
 #   exécution, à télécharger et tester, puis à publier avec le workflow
 #   « Publier la version Mac ».
 # - Lancement manuel : compile les deux, sans rien publier.
+# - Lancement manuel avec une étiquette : recompile l'exe Windows d'une release
+#   existante à partir du code de cette étiquette, et remplace celui en ligne.
+#
+# Les binaires publiés viennent tous de ces workflows, jamais d'un poste de
+# travail ; une attestation de provenance permet de le vérifier.
 name: Compilation
 
 on:
   push:
     tags: ["v*.*.*"]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release dont il faut régénérer l'exe Windows, par exemple v1.0.1 (vide : compiler sans publier)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -30,18 +40,27 @@ jobs:
       RUSTFLAGS: -C target-feature=+crt-static
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      # Étiquette à publier : celle poussée, ou celle demandée à la main.
+      TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
     defaults:
       run:
         shell: bash
     steps:
+      - name: Étiquette
+        if: env.TAG != ''
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Étiquette invalide"; exit 1; }
+
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG != '' && format('refs/tags/{0}', env.TAG) || github.ref }}
 
       - name: Version
         run: |
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           echo "VERSION=$v" >> "$GITHUB_ENV"
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$v" ]; then
-            echo "::error::L'étiquette $GITHUB_REF_NAME ne correspond pas à la version $v de Cargo.toml"
+          if [ -n "$TAG" ] && [ "$TAG" != "v$v" ]; then
+            echo "::error::L'étiquette $TAG ne correspond pas à la version $v de Cargo.toml"
             exit 1
           fi
 
@@ -64,16 +83,22 @@ jobs:
           path: dist/*.exe
 
       - name: Release
-        if: github.ref_type == 'tag'
+        if: env.TAG != ''
         run: |
-          tag="$GITHUB_REF_NAME"
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --verify-tag --generate-notes \
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --generate-notes \
               --title "Mars Clock $VERSION"
           fi
-          gh release upload "$tag" dist/*.exe --clobber
+          gh release upload "$TAG" dist/*.exe --clobber
+          # Origine des binaires, rappelée une seule fois dans les notes.
+          gh release view "$TAG" --json body --jq .body > notes.md
+          if ! grep -q "^\*\*Provenance\*\*" notes.md; then
+            printf '\n%s\n' "**Provenance** : les binaires de cette release sont compilés par la chaîne de build de GitHub (GitHub Actions) à partir du code de l'étiquette $TAG, et non déposés de l'extérieur. Vérification : \`gh attestation verify <fichier> --repo $GH_REPO\`" >> notes.md
+            gh release edit "$TAG" --notes-file notes.md
+          fi
 
   macos:
+    if: ${{ !inputs.tag }}
     runs-on: macos-latest
     permissions:
       contents: read

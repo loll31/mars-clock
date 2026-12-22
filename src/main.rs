@@ -8,16 +8,20 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod about;
 mod flags;
+mod hotkey;
 mod i18n;
 mod icon;
+mod position;
+mod settings;
+mod theme;
 
 use chrono::{DateTime, Offset, Utc};
 use eframe::egui;
 use i18n::{tr, Lang};
-use global_hotkey::GlobalHotKeyManager;
 use std::sync::mpsc::{self, Receiver};
-use egui::{Align, Color32, FontId, Layout, Margin, RichText, Rounding, Stroke};
+use egui::{Align, FontId, Layout, Margin, RichText, Rounding, Stroke};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// TT - UTC = 37 s (secondes intercalaires) + 32.184 s. Valide depuis 2017.
@@ -36,7 +40,8 @@ fn msd(unix: f64) -> f64 {
 
 pub struct RoverData {
     pub name: &'static str,
-    /// Longitude planétocentrique Est du site d'atterrissage (degrés).
+    /// Longitude Est de l'horloge officielle de la mission (degrés) : celle du site
+    /// visé, que le JPL a gardée après l'atterrissage (Mars24, noyaux SPICE LMST).
     pub lon_east: f64,
     /// Instant d'atterrissage (SCET), secondes Unix UTC.
     pub landing_unix: f64,
@@ -45,14 +50,14 @@ pub struct RoverData {
 /// Curiosity (MSL) — Gale, atterrissage 2012-08-06 05:17:57 UTC.
 pub static CURIOSITY: RoverData = RoverData {
     name: "Curiosity",
-    lon_east: 137.4417,
+    lon_east: 137.42,
     landing_unix: 1_344_230_277.0,
 };
 
 /// Perseverance (Mars 2020) — Jezero, atterrissage 2021-02-18 20:55:34 UTC.
 pub static PERSEVERANCE: RoverData = RoverData {
     name: "Perseverance",
-    lon_east: 77.450_88,
+    lon_east: 77.43,
     landing_unix: 1_613_681_734.0,
 };
 
@@ -64,9 +69,13 @@ pub struct MarsTime {
     pub mtc_hours: f64,
 }
 
-pub fn mars_time(unix: f64, rover: &RoverData) -> MarsTime {
+/// Heure et sol à la longitude Est `lon` (degrés).
+pub fn mars_time(unix: f64, rover: &RoverData, lon: f64) -> MarsTime {
     let m = msd(unix);
-    let local = m + rover.lon_east / 360.0;
+    // Même tour que la mission : le compte des sols ne saute pas si la longitude
+    // est saisie autrement (−282,6° pour 77,4°).
+    let lon = rover.lon_east + position::offset(lon, rover.lon_east);
+    let local = m + lon / 360.0;
     let local_landing = msd(rover.landing_unix) + rover.lon_east / 360.0;
     MarsTime {
         sol: local.floor() as i64 - local_landing.floor() as i64,
@@ -161,6 +170,19 @@ struct MarsClockApp {
     always_on_top: bool,
     /// Langue choisie ; `None` = langue du système.
     language: Option<Lang>,
+    /// Raccourci global afficher / cacher.
+    shortcut: hotkey::Shortcut,
+    /// Longitude utilisée pour l'heure LMST.
+    lon_mode: position::LonMode,
+    /// Positions actuelles des rovers.
+    positions: position::Positions,
+    /// Dernière lecture des positions au JPL.
+    #[serde(skip)]
+    positions_read: Option<std::time::Instant>,
+    #[serde(skip)]
+    positions_error: Option<String>,
+    /// Couleur de fond de l'horloge (RVB).
+    background: [u8; 3],
     /// Facteur d'échelle (police et fenêtre), réglé avec flèches haut/bas.
     zoom: f32,
     /// Premier affichage déjà traité (non persisté).
@@ -169,9 +191,15 @@ struct MarsClockApp {
     /// Redimensionner la fenêtre à la prochaine image, une fois le zoom appliqué.
     #[serde(skip)]
     resize_pending: bool,
-    /// Raccourci global Ctrl+Alt+R ; `None` si l'enregistrement a échoué.
+    /// Enregistrement du raccourci global ; `None` si le système le refuse.
     #[serde(skip)]
-    hotkey: Option<GlobalHotKeyManager>,
+    hotkey: Option<hotkey::Registrar>,
+    /// Fenêtre des réglages, si elle est ouverte.
+    #[serde(skip)]
+    settings: Option<settings::State>,
+    /// Fenêtre « À propos », si elle est ouverte.
+    #[serde(skip)]
+    about: Option<about::State>,
     /// Icône de la zone de notification créée.
     #[serde(skip)]
     has_tray: bool,
@@ -184,9 +212,6 @@ struct MarsClockApp {
     /// Langue appliquée aux menus de l'icône.
     #[serde(skip)]
     tray_lang: Option<Lang>,
-    /// « Premier plan » appliqué au menu.
-    #[serde(skip)]
-    tray_on_top: Option<bool>,
 }
 
 /// Commandes du menu de l'icône vers l'application.
@@ -194,7 +219,8 @@ enum Cmd {
     SetRover(RoverId),
     SetView(View),
     SetLanguage(Lang),
-    ToggleAlwaysOnTop,
+    OpenSettings,
+    OpenAbout,
 }
 
 impl Default for MarsClockApp {
@@ -204,25 +230,33 @@ impl Default for MarsClockApp {
             view: View::Rover,
             always_on_top: true,
             language: None,
+            shortcut: hotkey::Shortcut::default(),
+            lon_mode: position::LonMode::default(),
+            positions: position::LAST_KNOWN,
+            positions_read: None,
+            positions_error: None,
+            background: theme::DEFAULT_BACKGROUND,
             zoom: 1.0,
             sized: false,
             resize_pending: false,
             hotkey: None,
+            settings: None,
+            about: None,
             has_tray: false,
             commands: None,
             tray_rover: None,
             tray_lang: None,
-            tray_on_top: None,
         }
     }
 }
 
 impl MarsClockApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        // Sombre même si le système est en thème clair (fenêtre des réglages).
+        cc.egui_ctx.set_theme(egui::Theme::Dark);
         // Textes non sélectionnables : ils ne captent pas les clics, toute la
         // carte sert à déplacer la fenêtre et au clic droit.
-        cc.egui_ctx.style_mut(|s| s.interaction.selectable_labels = false);
+        cc.egui_ctx.all_styles_mut(|s| s.interaction.selectable_labels = false);
         let mut app: Self = cc
             .storage
             .and_then(|s| eframe::get_value(s, eframe::APP_KEY))
@@ -230,7 +264,9 @@ impl MarsClockApp {
         app.zoom = round_zoom(app.zoom);
         i18n::set(app.language.unwrap_or_else(Lang::system));
         window::init(cc);
-        app.hotkey = register_show_hotkey(cc);
+        let ctx = cc.egui_ctx.clone();
+        app.hotkey = hotkey::Registrar::new(move || window::toggle(&ctx));
+        app.apply_shortcut();
         let (tx, rx) = mpsc::channel();
         app.has_tray = tray::create(&cc.egui_ctx, tx);
         autostart::refresh();
@@ -245,6 +281,53 @@ impl MarsClockApp {
             egui::WindowLevel::AlwaysOnTop
         } else {
             egui::WindowLevel::Normal
+        }
+    }
+
+    /// Enregistre le raccourci choisi et l'affiche dans le menu ; `false` s'il est refusé.
+    fn apply_shortcut(&mut self) -> bool {
+        let ok = self.hotkey.as_mut().is_some_and(|h| h.set(&self.shortcut));
+        tray::set_shortcut(ok.then(|| self.shortcut.clone()));
+        ok
+    }
+
+    fn has_hotkey(&self) -> bool {
+        self.hotkey.as_ref().is_some_and(|h| h.is_active())
+    }
+
+    /// Longitude du rover pour le calcul de l'heure.
+    fn longitude(&self, rover: RoverId) -> f64 {
+        match self.lon_mode {
+            position::LonMode::Landing => rover.data().lon_east,
+            position::LonMode::Current => self.positions[rover as usize].lon,
+        }
+    }
+
+    /// Lit les positions publiées par le JPL.
+    fn fetch_positions(&mut self, ctx: &egui::Context, requested: bool) {
+        self.positions_read = Some(std::time::Instant::now());
+        self.positions_error = None;
+        let ctx = ctx.clone();
+        position::fetch(requested, move || ctx.request_repaint_of(egui::ViewportId::ROOT));
+    }
+
+    /// Adopte les positions reçues et les relit une fois par jour si elles servent.
+    fn refresh_positions(&mut self, ctx: &egui::Context) {
+        if let Some(fetched) = position::take_result() {
+            for (slot, new) in self.positions.iter_mut().zip(fetched.positions) {
+                match new {
+                    // Une longitude saisie n'est remplacée que sur demande.
+                    Ok(p) if fetched.requested || slot.sol.is_some() => *slot = p,
+                    Ok(_) => {}
+                    Err(e) => self.positions_error = Some(e),
+                }
+            }
+        }
+        let used = self.lon_mode == position::LonMode::Current
+            && self.positions.iter().any(|p| p.sol.is_some());
+        let due = self.positions_read.is_none_or(|t| t.elapsed() >= position::REFRESH_EVERY);
+        if used && due {
+            self.fetch_positions(ctx, false);
         }
     }
 
@@ -351,7 +434,7 @@ impl MarsClockApp {
             self.set_zoom(ctx, self.zoom + (k.plus - k.minus) as f32 * ZOOM_STEP);
         }
         // Sans raccourci global ni icône, la fenêtre cachée ne pourrait plus être réaffichée.
-        if k.esc && (self.hotkey.is_some() || self.has_tray) {
+        if k.esc && (self.has_hotkey() || self.has_tray) {
             window::hide(ctx);
         }
     }
@@ -367,24 +450,6 @@ const ZOOM_STEP: f32 = 0.1;
 
 fn round_zoom(zoom: f32) -> f32 {
     ((zoom * 10.0).round() / 10.0).clamp(ZOOM_MIN, ZOOM_MAX)
-}
-
-/// Enregistre le raccourci global Ctrl+Alt+R qui réaffiche la fenêtre.
-fn register_show_hotkey(cc: &eframe::CreationContext<'_>) -> Option<GlobalHotKeyManager> {
-    use global_hotkey::hotkey::{Code, HotKey, Modifiers};
-    use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
-
-    let manager = GlobalHotKeyManager::new().ok()?;
-    let hotkey = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyR);
-    manager.register(hotkey).ok()?;
-    let id = hotkey.id();
-    let ctx = cc.egui_ctx.clone();
-    GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
-        if e.id == id && e.state == HotKeyState::Pressed {
-            window::show(&ctx);
-        }
-    }));
-    Some(manager)
 }
 
 // ---------------------------------------------------------------------------
@@ -529,11 +594,18 @@ mod window {
     static VISIBLE: AtomicBool = AtomicBool::new(true);
     #[cfg(windows)]
     static HWND: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
+    /// Vue native de l'horloge (adresse d'une NSView).
+    #[cfg(target_os = "macos")]
+    static NS_VIEW: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
 
     pub fn init(_cc: &eframe::CreationContext<'_>) {
         #[cfg(windows)]
         if let Some(h) = super::win32::hwnd(_cc) {
             let _ = HWND.set(h);
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(v) = super::macos::ns_view(_cc) {
+            let _ = NS_VIEW.set(v);
         }
     }
 
@@ -542,6 +614,11 @@ mod window {
         if let Some(&h) = HWND.get() {
             return super::win32::is_visible(h);
         }
+        VISIBLE.load(Ordering::Relaxed)
+    }
+
+    /// Dernier état demandé (la fenêtre native ne le suit qu'à l'image suivante).
+    pub fn is_wanted() -> bool {
         VISIBLE.load(Ordering::Relaxed)
     }
 
@@ -610,6 +687,14 @@ mod window {
         if let Some(&h) = HWND.get() {
             super::tray::popup(h);
         }
+        // Le menu bloque l'appelant jusqu'à sa fermeture : on l'ouvre une fois
+        // l'image en cours terminée.
+        #[cfg(target_os = "macos")]
+        super::macos::on_next_turn(|| {
+            if let Some(&v) = NS_VIEW.get() {
+                super::tray::popup(v);
+            }
+        });
     }
 
     /// Ferme l'application proprement (préférences sauvegardées), même fenêtre cachée.
@@ -621,6 +706,35 @@ mod window {
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         ctx.request_repaint();
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use std::ffi::c_void;
+
+    extern "C" {
+        static _dispatch_main_q: c_void;
+        fn dispatch_async_f(queue: *const c_void, context: *mut c_void, work: extern "C" fn(*mut c_void));
+    }
+
+    pub fn ns_view(cc: &eframe::CreationContext<'_>) -> Option<usize> {
+        match cc.window_handle().ok()?.as_raw() {
+            RawWindowHandle::AppKit(h) => Some(h.ns_view.as_ptr() as usize),
+            _ => None,
+        }
+    }
+
+    /// Exécute `f` sur le fil principal, après l'événement en cours.
+    pub fn on_next_turn(f: fn()) {
+        extern "C" fn run(f: *mut c_void) {
+            // SAFETY : pointeur créé ci-dessous à partir d'un `fn()`.
+            let f: fn() = unsafe { std::mem::transmute(f) };
+            f();
+        }
+        // SAFETY : file principale du système ; `run` reçoit bien un `fn()`.
+        unsafe { dispatch_async_f(std::ptr::addr_of!(_dispatch_main_q), f as *mut c_void, run) }
     }
 }
 
@@ -742,6 +856,7 @@ mod win32 {
 
 mod tray {
     use super::{doy_week_label, earth_clock_label, window, Cmd, RoverId, View, EARTH_SITES};
+    use crate::hotkey::Shortcut;
     use crate::i18n::{self, tr, Lang};
     use eframe::egui;
     use std::cell::{Cell, RefCell};
@@ -755,12 +870,10 @@ mod tray {
     struct Tray {
         _icon: TrayIcon,
         /// Menu partagé avec le clic droit sur l'horloge.
-        #[cfg_attr(not(windows), allow(dead_code))]
+        #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
         menu: Menu,
-        on_top: CheckMenuItem,
-        autostart: CheckMenuItem,
-        /// « Rechercher une mise à jour… » ou « Nouvelle version X disponible… ».
-        update: MenuItem,
+        /// « Réglages… », avec la nouvelle version s'il y en a une.
+        settings: MenuItem,
         rovers: Vec<(RoverId, CheckMenuItem)>,
         earth_header: MenuItem,
         clocks: Vec<MenuItem>,
@@ -781,6 +894,7 @@ mod tray {
     // tournent aussi les gestionnaires d'événements.
     thread_local! {
         static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
+        static SHORTCUT: RefCell<Option<Shortcut>> = const { RefCell::new(None) };
     }
 
     fn with_tray(f: impl FnOnce(&Tray)) {
@@ -813,8 +927,14 @@ mod tray {
         });
     }
 
-    pub fn set_always_on_top(on: bool) {
-        with_tray(|t| t.on_top.set_checked(on));
+    /// Raccourci global affiché dans le menu et l'aide (`None` : aucun actif).
+    pub fn set_shortcut(shortcut: Option<Shortcut>) {
+        SHORTCUT.with(|s| *s.borrow_mut() = shortcut);
+        apply_language();
+    }
+
+    fn shortcut_label() -> Option<String> {
+        SHORTCUT.with(|s| s.borrow().as_ref().map(Shortcut::label))
     }
 
     /// Affiche le menu à la position de la souris, rattaché à la fenêtre `hwnd`.
@@ -825,6 +945,18 @@ mod tray {
         // SAFETY : handle de la fenêtre principale, valide.
         with_tray(|t| unsafe {
             t.menu.show_context_menu_for_hwnd(hwnd, None);
+        });
+    }
+
+    /// Affiche le menu à la position de la souris, rattaché à la vue `ns_view`.
+    #[cfg(target_os = "macos")]
+    pub fn popup(ns_view: usize) {
+        use tray_icon::menu::ContextMenu;
+        refresh_clocks();
+        refresh_update();
+        // SAFETY : vue de la fenêtre principale, valide tant que l'application tourne.
+        with_tray(|t| unsafe {
+            t.menu.show_context_menu_for_nsview(ns_view as *const _, None);
         });
     }
 
@@ -844,9 +976,10 @@ mod tray {
                 let mark = if *l == i18n::current() { "\t✓" } else { "" };
                 item.set_text(format!("{}{mark}", l.native_name()));
             }
-            t.toggle.set_text(format!("{}\t{}", tx.show_hide, tx.hotkey));
-            t.on_top.set_text(tx.always_on_top);
-            t.autostart.set_text(tx.autostart);
+            t.toggle.set_text(match shortcut_label() {
+                Some(k) => format!("{}\t{k}", tx.show_hide),
+                None => tx.show_hide.to_string(),
+            });
             t.help.set_text(tx.help);
             t.about.set_text(tx.about);
             t.quit.set_text(tx.quit);
@@ -856,14 +989,17 @@ mod tray {
         refresh_update();
     }
 
-    /// Libellé de l'entrée de mise à jour selon la dernière vérification.
+    /// Signale une nouvelle version sur l'entrée « Réglages… ».
     pub fn refresh_update() {
         with_tray(|t| {
-            let text = match crate::update::available() {
-                Some(rel) => tr().update_available.replace("{v}", &rel.version),
-                None => tr().check_update.to_string(),
-            };
-            t.update.set_text(text);
+            let tx = tr();
+            t.settings.set_text(match crate::update::available() {
+                Some(rel) => {
+                    let news = tx.update_available.replace("{v}", &rel.version);
+                    format!("{} ({})", tx.settings, news.trim_end_matches('…'))
+                }
+                None => tx.settings.to_string(),
+            });
         });
     }
 
@@ -900,9 +1036,7 @@ mod tray {
             lang_menu.append(item)?;
         }
         let toggle = MenuItem::new("-", true, None);
-        let on_top = CheckMenuItem::new("-", true, false, None);
-        let autostart = CheckMenuItem::new("-", true, crate::autostart::is_enabled(), None);
-        let update = MenuItem::new("-", true, None);
+        let settings = MenuItem::new("-", true, None);
         let help = MenuItem::new("-", true, None);
         let about = MenuItem::new("-", true, None);
         let quit = MenuItem::new("-", true, None);
@@ -921,12 +1055,10 @@ mod tray {
             &PredefinedMenuItem::separator(),
             &lang_menu,
             &toggle,
-            &on_top,
-            &autostart,
+            &settings,
             &PredefinedMenuItem::separator(),
             &help,
             &about,
-            &update,
             &PredefinedMenuItem::separator(),
             &quit,
         ])?;
@@ -934,8 +1066,7 @@ mod tray {
         let rover_ids: Vec<_> = rovers.iter().map(|(r, i)| (i.id().clone(), *r)).collect();
         let lang_ids: Vec<_> = langs.iter().map(|(l, i)| (i.id().clone(), *l)).collect();
         let clock_ids: Vec<_> = clocks.iter().map(|i| i.id().clone()).collect();
-        let on_top_id = on_top.id().clone();
-        let (autostart_id, update_id) = (autostart.id().clone(), update.id().clone());
+        let settings_id = settings.id().clone();
         let (toggle_id, help_id, about_id, quit_id) = (
             toggle.id().clone(),
             help.id().clone(),
@@ -960,27 +1091,16 @@ mod tray {
                 menu_ctx.request_repaint();
             } else if id == &toggle_id {
                 window::toggle(&menu_ctx);
-            } else if id == &autostart_id {
-                crate::autostart::set(!crate::autostart::is_enabled());
-                // La coche suit l'état réel (au cas où l'écriture aurait échoué).
-                with_tray(|t| t.autostart.set_checked(crate::autostart::is_enabled()));
-            } else if id == &update_id {
-                let ctx = menu_ctx.clone();
-                let on_result = move || ctx.request_repaint();
-                match crate::update::available() {
-                    Some(rel) => {
-                        std::thread::spawn(move || crate::update::offer(&rel));
-                    }
-                    None => crate::update::check_now_interactive(on_result),
-                }
-            } else if id == &on_top_id {
-                let _ = tx.send(Cmd::ToggleAlwaysOnTop);
-                menu_ctx.request_repaint();
+            } else if id == &settings_id {
+                // Fenêtre cachée, egui ne dessine plus : l'horloge doit être visible.
+                let _ = tx.send(Cmd::OpenSettings);
+                window::show(&menu_ctx);
             } else if id == &help_id {
-                super::show_info(tr().help_title, tr().help_text.to_string());
+                let key = shortcut_label().unwrap_or_else(|| "—".into());
+                super::show_info(tr().help_title, tr().help_text(&key));
             } else if id == &about_id {
-                let text = super::about_text();
-                super::show_info(tr().about_title, text);
+                let _ = tx.send(Cmd::OpenAbout);
+                window::show(&menu_ctx);
             } else if id == &quit_id {
                 window::close(&menu_ctx);
             }
@@ -1012,9 +1132,7 @@ mod tray {
         Ok(Tray {
             _icon: icon,
             menu,
-            on_top,
-            autostart,
-            update,
+            settings,
             rovers,
             earth_header,
             clocks,
@@ -1104,6 +1222,7 @@ mod update {
         pub url: String,
     }
 
+    #[derive(Clone)]
     pub enum Outcome {
         UpToDate,
         Newer(Release),
@@ -1136,6 +1255,20 @@ mod update {
         }
     }
 
+    /// Seule information envoyée aux serveurs interrogés.
+    pub const USER_AGENT: &str = concat!("mars-clock/", env!("CARGO_PKG_VERSION"));
+
+    pub fn agent() -> ureq::Agent {
+        let tls = ureq::tls::TlsConfig::builder()
+            .provider(ureq::tls::TlsProvider::NativeTls)
+            .build();
+        ureq::Agent::config_builder()
+            .tls_config(tls)
+            .timeout_global(Some(Duration::from_secs(15)))
+            .build()
+            .into()
+    }
+
     /// Interroge l'API GitHub. Rien n'est envoyé hormis l'en-tête User-Agent
     /// « mars-clock/<version> » exigé par GitHub.
     pub fn check() -> Outcome {
@@ -1144,18 +1277,10 @@ mod update {
             tag_name: String,
             html_url: String,
         }
-        let tls = ureq::tls::TlsConfig::builder()
-            .provider(ureq::tls::TlsProvider::NativeTls)
-            .build();
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .tls_config(tls)
-            .timeout_global(Some(Duration::from_secs(15)))
-            .build()
-            .into();
         let url = format!("https://api.github.com/repos/{}/releases/latest", repo());
-        let response = agent
+        let response = agent()
             .get(&url)
-            .header("User-Agent", concat!("mars-clock/", env!("CARGO_PKG_VERSION")))
+            .header("User-Agent", USER_AGENT)
             .header("Accept", "application/vnd.github+json")
             .call();
         let outcome = match response {
@@ -1195,37 +1320,40 @@ mod update {
         });
     }
 
-    /// Vérification demandée depuis le menu : résultat affiché dans une boîte.
-    pub fn check_now_interactive(on_result: impl Fn() + Send + 'static) {
-        std::thread::spawn(move || {
-            let tx = crate::i18n::tr();
-            let current = env!("CARGO_PKG_VERSION");
-            let outcome = check();
-            on_result();
-            match outcome {
-                Outcome::Newer(rel) => offer(&rel),
-                Outcome::UpToDate => {
-                    crate::show_info_blocking(tx.update_title, tx.up_to_date.replace("{v}", current))
-                }
-                Outcome::NoRelease => crate::show_info_blocking(tx.update_title, tx.no_release.into()),
-                Outcome::Error(e) => {
-                    crate::show_info_blocking(tx.update_title, tx.update_error.replace("{e}", &e))
-                }
-            }
-        });
+    /// Vérification demandée depuis les réglages.
+    #[derive(Clone)]
+    pub enum Request {
+        None,
+        Running,
+        Done(Outcome),
     }
 
-    /// Propose d'ouvrir la page de la nouvelle version (bloquant : à appeler
-    /// hors du fil de l'interface).
-    pub fn offer(rel: &Release) {
-        let tx = crate::i18n::tr();
-        let text = tx
-            .update_prompt
-            .replace("{new}", &rel.version)
-            .replace("{cur}", env!("CARGO_PKG_VERSION"));
-        if crate::ask_yes_no(tx.update_title, text) {
-            crate::open_url(&rel.url);
+    static REQUEST: Mutex<Request> = Mutex::new(Request::None);
+
+    pub fn request() -> Request {
+        REQUEST.lock().map_or(Request::None, |r| r.clone())
+    }
+
+    fn set_request(r: Request) {
+        if let Ok(mut slot) = REQUEST.lock() {
+            *slot = r;
         }
+    }
+
+    /// Oublie le résultat précédent (ouverture des réglages).
+    pub fn reset_request() {
+        if !matches!(request(), Request::Running) {
+            set_request(Request::None);
+        }
+    }
+
+    pub fn check_now(on_result: impl Fn() + Send + 'static) {
+        set_request(Request::Running);
+        std::thread::spawn(move || {
+            let outcome = check();
+            set_request(Request::Done(outcome));
+            on_result();
+        });
     }
 }
 
@@ -1233,37 +1361,24 @@ mod update {
 // Aide et À propos
 // ---------------------------------------------------------------------------
 
-/// Nom de cette version.
-const VERSION_NAME: &str = "Chambeyron";
-const COPYRIGHT: &str = "© 2026 CNES FOCSE MCO";
+/// Nom de version, sa photo (`versions/<nom>.jpg`) et l'auteur de la photo.
+/// Sans photo à ce nom, la compilation échoue : les deux changent ensemble.
+macro_rules! version_name {
+    ($name:literal, photo: $author:literal) => {
+        const VERSION_NAME: &str = $name;
+        const VERSION_PHOTO: &[u8] = include_bytes!(concat!("../versions/", $name, ".jpg"));
+        const VERSION_PHOTO_AUTHOR: &str = $author;
+    };
+}
+version_name!("Chambeyron", photo: "LJR");
+
+/// Titulaire des droits : le même que dans `LICENSE`.
+const COPYRIGHT: &str = "© 2026 Laurent JR";
 
 /// Texte de « À propos » : version, nom de version et copyright.
 fn about_text() -> String {
     let version = format!("{} « {VERSION_NAME} »", env!("CARGO_PKG_VERSION"));
     format!("{}\n\n{COPYRIGHT}", tr().about_text.replace("{v}", &version))
-}
-
-/// Boîte de dialogue d'information. Sous Windows elle tourne sur son propre
-/// fil pour ne pas figer l'horloge.
-/// Boîte d'information bloquante (pour un fil de travail).
-fn show_info_blocking(title: &str, text: String) {
-    rfd::MessageDialog::new()
-        .set_level(rfd::MessageLevel::Info)
-        .set_title(title)
-        .set_description(text)
-        .set_buttons(rfd::MessageButtons::Ok)
-        .show();
-}
-
-/// Question Oui / Non bloquante (pour un fil de travail).
-fn ask_yes_no(title: &str, text: String) -> bool {
-    let answer = rfd::MessageDialog::new()
-        .set_level(rfd::MessageLevel::Info)
-        .set_title(title)
-        .set_description(text)
-        .set_buttons(rfd::MessageButtons::YesNo)
-        .show();
-    answer == rfd::MessageDialogResult::Yes
 }
 
 /// Ouvre une adresse dans le navigateur par défaut.
@@ -1277,6 +1392,8 @@ fn open_url(url: &str) {
     let _ = std::process::Command::new(program).arg(url).spawn();
 }
 
+/// Boîte de dialogue d'information. Sous Windows elle tourne sur son propre
+/// fil pour ne pas figer l'horloge.
 fn show_info(title: &'static str, text: String) {
     let dialog = move || {
         rfd::MessageDialog::new()
@@ -1292,12 +1409,8 @@ fn show_info(title: &'static str, text: String) {
     dialog();
 }
 
-const ACCENT: Color32 = Color32::from_rgb(232, 125, 62); // orange martien
 /// Taille du widget en points, à zoom 1 (la taille persistée par eframe est ignorée).
 const WINDOW_SIZE: [f32; 2] = [340.0, 84.0];
-
-const DIM: Color32 = Color32::from_rgb(154, 134, 125);
-const FAINT: Color32 = Color32::from_rgb(110, 95, 88);
 
 impl eframe::App for MarsClockApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
@@ -1339,20 +1452,20 @@ impl eframe::App for MarsClockApp {
                 Cmd::SetRover(r) => self.select_rover(r),
                 Cmd::SetView(v) => self.view = v,
                 Cmd::SetLanguage(l) => self.language = Some(l),
-                Cmd::ToggleAlwaysOnTop => {
-                    self.always_on_top = !self.always_on_top;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(self.window_level()));
-                }
+                Cmd::OpenSettings => self.open_settings(),
+                Cmd::OpenAbout => self.open_about(ctx),
             }
         }
         self.handle_keys(ctx);
         let rd = self.rover.data();
-        let mt = mars_time(unix, rd);
+        self.refresh_positions(ctx);
+        let mt = mars_time(unix, rd, self.longitude(self.rover));
 
+        let colors = theme::Theme::new(self.background);
         let card = egui::Frame::none()
-            .fill(Color32::from_rgb(24, 17, 14))
+            .fill(colors.background)
             .rounding(Rounding::same(16.0))
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(92, 54, 38)))
+            .stroke(Stroke::new(1.0_f32, colors.border))
             .inner_margin(Margin::symmetric(16.0, 12.0));
 
         egui::CentralPanel::default().frame(card).show(ctx, |ui| {
@@ -1361,7 +1474,12 @@ impl eframe::App for MarsClockApp {
             let (title, place, corner, tag, time) = match self.view {
                 View::Rover => (
                     rd.name.to_string(),
-                    self.rover.site().to_string(),
+                    match self.lon_mode {
+                        position::LonMode::Landing => self.rover.site().to_string(),
+                        position::LonMode::Current => {
+                            format!("{}  {:.2}° E", self.rover.site(), self.longitude(self.rover))
+                        }
+                    },
                     utc_hm,
                     format!("SOL {}", mt.sol),
                     fmt_hms(mt.lmst_hours),
@@ -1390,16 +1508,16 @@ impl eframe::App for MarsClockApp {
             ui.horizontal(|ui| {
                 let (dot, _) =
                     ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
-                ui.painter().circle_filled(dot.center(), 4.5, ACCENT);
+                ui.painter().circle_filled(dot.center(), 4.5, colors.accent);
                 ui.label(
                     RichText::new(title)
-                        .color(Color32::from_rgb(235, 220, 210))
+                        .color(colors.title)
                         .size(14.0)
                         .strong(),
                 );
-                ui.label(RichText::new(format!("|  {place}")).size(12.0).color(DIM));
+                ui.label(RichText::new(format!("|  {place}")).size(12.0).color(colors.dim));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new(corner).size(12.0).color(FAINT));
+                    ui.label(RichText::new(corner).size(12.0).color(colors.faint));
                 });
             });
 
@@ -1412,12 +1530,12 @@ impl eframe::App for MarsClockApp {
                 job.append(
                     &format!("{tag}  "),
                     0.0,
-                    egui::TextFormat::simple(font.clone(), ACCENT),
+                    egui::TextFormat::simple(font.clone(), colors.accent),
                 );
                 job.append(
                     &time,
                     0.0,
-                    egui::TextFormat::simple(font, Color32::from_rgb(245, 230, 220)),
+                    egui::TextFormat::simple(font, colors.time),
                 );
                 ui.add(egui::Label::new(job).extend());
             });
@@ -1451,10 +1569,8 @@ impl eframe::App for MarsClockApp {
             self.tray_lang = Some(i18n::current());
             tray::apply_language();
         }
-        if self.tray_on_top != Some(self.always_on_top) {
-            self.tray_on_top = Some(self.always_on_top);
-            tray::set_always_on_top(self.always_on_top);
-        }
+        self.show_settings(ctx);
+        self.show_about(ctx);
         tray::refresh_clocks();
         tray::refresh_update();
 
@@ -1508,26 +1624,53 @@ mod tests {
     #[test]
     fn reference_2026_12_21() {
         let t = unix(2026, 12, 21, 2, 4, 0);
-        let c = mars_time(t, &CURIOSITY);
+        let c = mars_time(t, &CURIOSITY, CURIOSITY.lon_east);
         assert_eq!(c.sol, 5110);
         assert_eq!(fmt_hm(c.lmst_hours), "00:41");
         assert_eq!(fmt_hm(c.mtc_hours), "15:31");
 
-        let p = mars_time(t, &PERSEVERANCE);
+        let p = mars_time(t, &PERSEVERANCE, PERSEVERANCE.lon_east);
         assert_eq!(p.sol, 2074);
         assert_eq!(fmt_hm(p.lmst_hours), "20:41");
     }
 
     /// À l'atterrissage, chaque mission définit le sol 0.
+    /// Horloges officielles du JPL (noyaux SPICE msl_lmst_ops120808_v1 et
+    /// m2020_lmst_ops210303_v1) : minuit du sol 0 en ET, puis 88 775,244 s par sol.
+    #[test]
+    fn matches_jpl_mission_clocks() {
+        let t = unix(2026, 12, 22, 12, 0, 0);
+        let et = t - 946_728_000.0 + DELTA_TT_UTC;
+        for (rover, sol0) in [(&CURIOSITY, 397_446_666.183), (&PERSEVERANCE, 666_894_324.991)] {
+            let jpl = (et - sol0) / 88_775.244;
+            let m = mars_time(t, rover, rover.lon_east);
+            assert_eq!(m.sol, jpl.floor() as i64);
+            let gap_s = (m.lmst_hours - jpl.fract() * 24.0) * 3600.0;
+            assert!(gap_s.abs() < 1.0, "{} : {gap_s} s", rover.name);
+        }
+    }
+
+    /// 15° vers l'est : une heure de plus, même écrit avec un tour de moins.
+    #[test]
+    fn current_position_shifts_time() {
+        let t = unix(2026, 12, 22, 12, 0, 0);
+        let base = mars_time(t, &CURIOSITY, 137.42);
+        let east = mars_time(t, &CURIOSITY, 152.42);
+        let hours = |m: &MarsTime| m.sol as f64 * 24.0 + m.lmst_hours;
+        assert!((hours(&east) - hours(&base) - 1.0).abs() < 1e-6);
+        let west_notation = mars_time(t, &CURIOSITY, 137.42 - 360.0);
+        assert!((hours(&west_notation) - hours(&base)).abs() < 1e-6);
+    }
+
     #[test]
     fn landing_sols() {
-        let c = mars_time(CURIOSITY.landing_unix, &CURIOSITY);
+        let c = mars_time(CURIOSITY.landing_unix, &CURIOSITY, CURIOSITY.lon_east);
         assert_eq!(c.sol, 0);
-        assert_eq!(fmt_hms(c.lmst_hours), "15:03:16"); // ~15:03 LMST documenté
+        assert_eq!(fmt_hms(c.lmst_hours), "15:03:11"); // ~15:03 LMST documenté
 
-        let p = mars_time(PERSEVERANCE.landing_unix, &PERSEVERANCE);
+        let p = mars_time(PERSEVERANCE.landing_unix, &PERSEVERANCE, PERSEVERANCE.lon_east);
         assert_eq!(p.sol, 0);
-        assert_eq!(fmt_hms(p.lmst_hours), "16:04:52");
+        assert_eq!(fmt_hms(p.lmst_hours), "16:04:47");
     }
 
     /// Un sol dure 24 h 39 min 35 s terrestres : l'horloge LMST doit avancer
@@ -1536,8 +1679,8 @@ mod tests {
     fn sol_duration() {
         let t0 = unix(2026, 1, 1, 0, 0, 0);
         let sol_s = 88_775.244;
-        let a = mars_time(t0, &CURIOSITY);
-        let b = mars_time(t0 + sol_s, &CURIOSITY);
+        let a = mars_time(t0, &CURIOSITY, CURIOSITY.lon_east);
+        let b = mars_time(t0 + sol_s, &CURIOSITY, CURIOSITY.lon_east);
         assert_eq!(b.sol, a.sol + 1);
         assert!((b.lmst_hours - a.lmst_hours).abs() < 0.0001);
     }

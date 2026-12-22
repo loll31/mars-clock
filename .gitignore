@@ -17,3 +17,12 @@ target/
 *.log
 *.tmp
 .cache/
+
+# App macOS assemblée localement : les binaires publiés viennent de GitHub Actions
+/dist/
+
+# macOS
+.DS_Store
+
+# Photo d'origine (position GPS) ; la copie nettoyée est dans versions/
+/version.jpg
