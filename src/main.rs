@@ -401,6 +401,7 @@ impl MarsClockApp {
             c: bool,
             p: bool,
             h: bool,
+            x: bool,
         }
         // num_presses compte aussi plusieurs appuis (ou répétitions) reçus dans
         // la même image.
@@ -426,6 +427,7 @@ impl MarsClockApp {
                 c: i.key_pressed(Key::C),
                 p: i.key_pressed(Key::P),
                 h: i.key_pressed(Key::H),
+                x: i.key_pressed(Key::X),
             }
         });
 
@@ -451,8 +453,11 @@ impl MarsClockApp {
             if k.p {
                 self.select_rover(RoverId::Perseverance);
             }
-            if k.h {
+            if k.x {
                 self.open_convert();
+            }
+            if k.h {
+                self.open_help();
             }
         }
 
@@ -472,11 +477,28 @@ impl MarsClockApp {
         if k.plus != k.minus {
             self.set_zoom(ctx, self.zoom + (k.plus - k.minus) as f32 * ZOOM_STEP);
         }
-        // Sans raccourci global ni icône, la fenêtre cachée ne pourrait plus être réaffichée.
-        // Sous Linux, relancer l'application suffit à la réafficher.
-        if k.esc && (self.has_hotkey() || self.has_tray || cfg!(target_os = "linux")) {
+        if k.esc {
+            self.hide_clock(ctx);
+        }
+    }
+
+    /// Cache l'horloge si elle peut être réaffichée : par le raccourci global ou
+    /// l'icône, ou en relançant l'application sous Linux.
+    fn hide_clock(&self, ctx: &egui::Context) {
+        if self.has_hotkey() || self.has_tray || cfg!(target_os = "linux") {
             window::hide(ctx);
         }
+    }
+
+    fn open_help(&mut self) {
+        #[cfg(target_os = "linux")]
+        self.linux.open_help();
+        #[cfg(windows)]
+        tray::show_help();
+        // L'aide bloque l'appelant jusqu'à sa fermeture : on l'ouvre une fois
+        // l'image en cours terminée.
+        #[cfg(target_os = "macos")]
+        macos::on_next_turn(tray::show_help);
     }
 }
 
@@ -993,6 +1015,13 @@ mod tray {
         apply_language();
     }
 
+    /// Affiche l'aide (fil principal seulement : le raccourci y est mémorisé).
+    #[cfg(not(target_os = "linux"))]
+    pub fn show_help() {
+        let key = shortcut_label().unwrap_or_else(|| "—".into());
+        super::show_info(tr().help_title, tr().help_text(&key));
+    }
+
     fn shortcut_label() -> Option<String> {
         SHORTCUT.with(|s| s.borrow().as_ref().map(Shortcut::label))
     }
@@ -1045,11 +1074,12 @@ mod tray {
                 Some(k) => format!("{}\t{k}", tx.show_hide),
                 None => tx.show_hide.to_string(),
             });
-            t.convert.set_text(match cfg!(target_os = "linux") {
-                true => format!("{} (H)", tx.convert),
-                false => format!("{}\tH", tx.convert),
-            });
-            t.help.set_text(tx.help);
+            let with_key = |text: &str, key: &str| match cfg!(target_os = "linux") {
+                true => format!("{text} ({key})"),
+                false => format!("{text}\t{key}"),
+            };
+            t.convert.set_text(with_key(tx.convert, "X"));
+            t.help.set_text(with_key(tx.help, "H"));
             t.about.set_text(tx.about);
             t.quit.set_text(tx.quit);
             t.clocks_minute.set(i64::MIN);
@@ -1177,10 +1207,7 @@ mod tray {
                 window::show(&menu_ctx);
             } else if id == &help_id {
                 #[cfg(not(target_os = "linux"))]
-                {
-                    let key = shortcut_label().unwrap_or_else(|| "—".into());
-                    super::show_info(tr().help_title, tr().help_text(&key));
-                }
+                show_help();
                 #[cfg(target_os = "linux")]
                 {
                     let _ = tx.send(Cmd::OpenHelp);
@@ -1496,6 +1523,11 @@ fn open_url(url: &str) {
 /// fil pour ne pas figer l'horloge. (Linux : fenêtre d'aide de `linux`.)
 #[cfg(not(target_os = "linux"))]
 fn show_info(title: &'static str, text: String) {
+    // Une seule à la fois, même si la touche H est répétée.
+    static OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if OPEN.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     let dialog = move || {
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Info)
@@ -1503,6 +1535,7 @@ fn show_info(title: &'static str, text: String) {
             .set_description(text)
             .set_buttons(rfd::MessageButtons::Ok)
             .show();
+        OPEN.store(false, std::sync::atomic::Ordering::Relaxed);
     };
     #[cfg(windows)]
     std::thread::spawn(dialog);
@@ -1667,6 +1700,9 @@ impl eframe::App for MarsClockApp {
             // avalerait le clic du menu.
             if bg.drag_started_by(egui::PointerButton::Primary) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            if bg.double_clicked_by(egui::PointerButton::Primary) {
+                self.hide_clock(ctx);
             }
             // Clic droit : même menu natif que l'icône de notification (un menu
             // egui serait coupé par la petite fenêtre).

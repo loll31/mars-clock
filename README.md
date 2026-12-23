@@ -21,11 +21,12 @@ Apple Silicon) et **Linux** (PC 64 bits).
 | C / P | Curiosity / Perseverance |
 | J / L / T | JPL (Pasadena) / LANL (Los Alamos) / CNES (Toulouse) |
 | U | Temps universel (UTC) |
-| H | Ouvrir la fenêtre « Convertir une heure » |
+| X | Ouvrir la fenêtre « Convertir une heure » |
+| H | Aide |
 | ← ↑ → ↓ | Déplacer la fenêtre, sans sortir de l'écran (Maj : pas de 1 px) |
 | Ctrl + flèche | Envoyer la fenêtre sur l'écran voisin dans cette direction |
 | + / − | Agrandir / réduire le texte et la fenêtre (60 % à 300 %) |
-| Échap | Cacher la fenêtre |
+| Échap ou double-clic | Cacher la fenêtre |
 | Ctrl+Alt+R (macOS : ⌃⌥⌘R) | Afficher / cacher la fenêtre (raccourci global, modifiable dans les réglages) |
 
 Icône de la zone de notification :
@@ -75,11 +76,12 @@ connexion, les dernières valeurs connues sont conservées.
 
 ### Convertir une heure
 
-« Convertir une heure… » (menu de l'icône, clic droit ou touche H) convertit dans les deux
-sens entre le sol et l'heure LMST du rover choisi et une date et une heure sur
-Terre : modifier un côté calcule l'autre, à la seconde près. L'heure terrestre
-est au choix celle de l'ordinateur, du JPL, du LANL, du CNES ou UTC, heure d'été
-comprise. Le calcul suit la longitude choisie dans les réglages, comme l'horloge, et la fenêtre reprend sa couleur de fond.
+« Convertir une heure… » (menu de l'icône, clic droit ou touche X) convertit dans
+les deux sens entre le sol et l'heure LMST du rover choisi et une date et une
+heure sur Terre : modifier un côté calcule l'autre, à la seconde près. L'heure
+terrestre est au choix celle de l'ordinateur, du JPL, du LANL, du CNES ou UTC, heure d'été
+comprise. Le calcul suit la longitude choisie dans les réglages, comme l'horloge,
+et la fenêtre reprend sa couleur de fond.
 
 ### Lancement à l'ouverture de session
 
@@ -143,8 +145,8 @@ prend la langue du système (anglais si elle n'est pas dans la liste) ; on la
 change par le menu de l'icône (Langue) ou le clic droit sur l'horloge.
 
 Les flèches et Échap agissent quand le widget a le focus (cliquer dessus).
-Échap n'est désactivé que si ni l'icône ni le raccourci global ne sont disponibles,
-pour ne jamais perdre la fenêtre.
+Échap et le double-clic ne sont désactivés que si ni l'icône ni le raccourci
+global ne sont disponibles, pour ne jamais perdre la fenêtre.
 
 La langue, le raccourci, la longitude, la couleur du fond, le rover, l'heure affichée, la taille, la position de la fenêtre et l'option
 « premier plan » sont mémorisés entre les lancements (fichier
