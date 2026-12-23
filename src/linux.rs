@@ -222,6 +222,7 @@ enum Choice {
     View(View),
     Language(Lang),
     Toggle,
+    Convert,
     Settings,
     Help,
     About,
@@ -374,6 +375,7 @@ impl MarsClockApp {
             }
         }
         item(ui, false, tx.show_hide, Choice::Toggle);
+        item(ui, false, tx.convert, Choice::Convert);
         item(ui, false, tx.settings, Choice::Settings);
         ui.separator();
         item(ui, false, tx.help, Choice::Help);
@@ -392,6 +394,7 @@ impl MarsClockApp {
                 self.language = Some(l);
             }
             Choice::Toggle => window::toggle(ctx),
+            Choice::Convert => self.open_convert(),
             Choice::Settings => self.open_settings(),
             Choice::Help => self.linux.open_help(),
             Choice::About => self.open_about(ctx),

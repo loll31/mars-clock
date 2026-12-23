@@ -9,6 +9,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod about;
+mod convert;
 mod flags;
 mod hotkey;
 mod i18n;
@@ -73,17 +74,34 @@ pub struct MarsTime {
 
 /// Heure et sol à la longitude Est `lon` (degrés).
 pub fn mars_time(unix: f64, rover: &RoverData, lon: f64) -> MarsTime {
-    let m = msd(unix);
+    let sols = mission_sols(unix, rover, lon);
+    MarsTime {
+        sol: sols.floor() as i64,
+        lmst_hours: sols.rem_euclid(1.0) * 24.0,
+        mtc_hours: msd(unix).rem_euclid(1.0) * 24.0,
+    }
+}
+
+/// MSD du début du sol 0 de la mission, à la longitude Est `lon` (degrés).
+fn mission_start(rover: &RoverData, lon: f64) -> f64 {
     // Même tour que la mission : le compte des sols ne saute pas si la longitude
     // est saisie autrement (−282,6° pour 77,4°).
     let lon = rover.lon_east + position::offset(lon, rover.lon_east);
-    let local = m + lon / 360.0;
     let local_landing = msd(rover.landing_unix) + rover.lon_east / 360.0;
-    MarsTime {
-        sol: local.floor() as i64 - local_landing.floor() as i64,
-        lmst_hours: local.rem_euclid(1.0) * 24.0,
-        mtc_hours: m.rem_euclid(1.0) * 24.0,
-    }
+    local_landing.floor() - lon / 360.0
+}
+
+/// Sols de mission écoulés : la partie entière est le sol, le reste l'heure LMST.
+fn mission_sols(unix: f64, rover: &RoverData, lon: f64) -> f64 {
+    msd(unix) - mission_start(rover, lon)
+}
+
+/// Instant (secondes Unix) où `sols` sols de mission sont écoulés : inverse de
+/// `mission_sols`.
+fn mission_unix(sols: f64, rover: &RoverData, lon: f64) -> f64 {
+    let days = (sols + mission_start(rover, lon) - 44_796.0 + 0.000_962_6) * 1.027_491_251_7;
+    let jd_tt = days + 2_451_549.5;
+    (jd_tt - 2_440_587.5) * 86400.0 - DELTA_TT_UTC
 }
 
 fn fmt_hms(hours: f64) -> String {
@@ -199,6 +217,9 @@ struct MarsClockApp {
     /// Fenêtre des réglages, si elle est ouverte.
     #[serde(skip)]
     settings: Option<settings::State>,
+    /// Fenêtre de conversion, si elle est ouverte.
+    #[serde(skip)]
+    convert: Option<convert::State>,
     /// Fenêtre « À propos », si elle est ouverte.
     #[serde(skip)]
     about: Option<about::State>,
@@ -225,6 +246,7 @@ enum Cmd {
     SetView(View),
     SetLanguage(Lang),
     OpenSettings,
+    OpenConvert,
     OpenAbout,
     #[cfg(target_os = "linux")]
     OpenHelp,
@@ -249,6 +271,7 @@ impl Default for MarsClockApp {
             hotkey: None,
             settings: None,
             about: None,
+            convert: None,
             has_tray: false,
             commands: None,
             tray_rover: None,
@@ -898,6 +921,7 @@ mod tray {
         menu: Menu,
         /// « Réglages… », avec la nouvelle version s'il y en a une.
         settings: MenuItem,
+        convert: MenuItem,
         rovers: Vec<(RoverId, CheckMenuItem)>,
         earth_header: MenuItem,
         clocks: Vec<MenuItem>,
@@ -1016,6 +1040,7 @@ mod tray {
                 Some(k) => format!("{}\t{k}", tx.show_hide),
                 None => tx.show_hide.to_string(),
             });
+            t.convert.set_text(tx.convert);
             t.help.set_text(tx.help);
             t.about.set_text(tx.about);
             t.quit.set_text(tx.quit);
@@ -1078,6 +1103,7 @@ mod tray {
         }
         let toggle = MenuItem::new("-", true, None);
         let settings = MenuItem::new("-", true, None);
+        let convert = MenuItem::new("-", true, None);
         let help = MenuItem::new("-", true, None);
         let about = MenuItem::new("-", true, None);
         let quit = MenuItem::new("-", true, None);
@@ -1096,6 +1122,7 @@ mod tray {
             &PredefinedMenuItem::separator(),
             &lang_menu,
             &toggle,
+            &convert,
             &settings,
             &PredefinedMenuItem::separator(),
             &help,
@@ -1108,6 +1135,7 @@ mod tray {
         let lang_ids: Vec<_> = langs.iter().map(|(l, i)| (i.id().clone(), *l)).collect();
         let clock_ids: Vec<_> = clocks.iter().map(|i| i.id().clone()).collect();
         let settings_id = settings.id().clone();
+        let convert_id = convert.id().clone();
         let (toggle_id, help_id, about_id, quit_id) = (
             toggle.id().clone(),
             help.id().clone(),
@@ -1135,6 +1163,9 @@ mod tray {
             } else if id == &settings_id {
                 // Fenêtre cachée, egui ne dessine plus : l'horloge doit être visible.
                 let _ = tx.send(Cmd::OpenSettings);
+                window::show(&menu_ctx);
+            } else if id == &convert_id {
+                let _ = tx.send(Cmd::OpenConvert);
                 window::show(&menu_ctx);
             } else if id == &help_id {
                 #[cfg(not(target_os = "linux"))]
@@ -1182,6 +1213,7 @@ mod tray {
             _icon: icon,
             menu,
             settings,
+            convert,
             rovers,
             earth_header,
             clocks,
@@ -1526,6 +1558,7 @@ impl eframe::App for MarsClockApp {
                 Cmd::SetView(v) => self.view = v,
                 Cmd::SetLanguage(l) => self.language = Some(l),
                 Cmd::OpenSettings => self.open_settings(),
+                Cmd::OpenConvert => self.open_convert(),
                 Cmd::OpenAbout => self.open_about(ctx),
                 #[cfg(target_os = "linux")]
                 Cmd::OpenHelp => self.linux.open_help(),
@@ -1648,6 +1681,7 @@ impl eframe::App for MarsClockApp {
             tray::apply_language();
         }
         self.show_settings(ctx);
+        self.show_convert(ctx);
         self.show_about(ctx);
         #[cfg(target_os = "linux")]
         self.show_linux(ctx);

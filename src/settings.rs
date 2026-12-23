@@ -60,7 +60,7 @@ fn palette_id() -> egui::ViewportId {
 }
 
 /// Titre de fenêtre tiré d'une entrée de menu.
-fn own_title(label: &str) -> String {
+pub fn own_title(label: &str) -> String {
     format!("Mars Clock — {}", label.trim_end_matches('…'))
 }
 

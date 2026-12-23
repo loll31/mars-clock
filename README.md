@@ -32,7 +32,7 @@ Icône de la zone de notification :
 | Action | Effet |
 |---|---|
 | Clic gauche | Afficher / cacher l'horloge |
-| Clic droit | Menu : choix du rover, heures sur Terre, langue, afficher / cacher, Réglages, Aide (touches et méthode de calcul), À propos, Quitter |
+| Clic droit | Menu : choix du rover, heures sur Terre, langue, afficher / cacher, Convertir une heure, Réglages, Aide (touches et méthode de calcul), À propos, Quitter |
 
 Le menu de l'icône affiche l'heure locale des centres de la mission, avec leur
 décalage UTC (heure d'été comprise) : **JPL** (Pasadena), **LANL** (Los Alamos)
@@ -71,6 +71,14 @@ Les positions viennent des cartes publiques de suivi des missions
 est choisie, elles sont relues au lancement puis toutes les 24 heures ; une
 longitude saisie à la main n'est remplacée que si l'on clique sur le bouton. Sans
 connexion, les dernières valeurs connues sont conservées.
+
+### Convertir une heure
+
+« Convertir une heure… » (menu de l'icône ou clic droit) convertit dans les deux
+sens entre le sol et l'heure LMST du rover choisi et une date et une heure sur
+Terre : modifier un côté calcule l'autre, à la seconde près. L'heure terrestre
+est au choix celle de l'ordinateur, du JPL, du LANL, du CNES ou UTC, heure d'été
+comprise. Le calcul suit la longitude choisie dans les réglages, comme l'horloge.
 
 ### Lancement à l'ouverture de session
 
