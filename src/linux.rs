@@ -364,6 +364,8 @@ impl MarsClockApp {
         }
         ui.weak(crate::doy_week_label(chrono::Local::now().date_naive()));
         ui.separator();
+        item(ui, false, tx.show_hide, Choice::Toggle);
+        item(ui, false, &format!("{} (X)", tx.convert), Choice::Convert);
         let arrow = if *languages { "⏷" } else { "⏵" };
         if ui.selectable_label(false, format!("{} {arrow}", tx.language)).clicked() {
             *languages = !*languages;
@@ -374,8 +376,6 @@ impl MarsClockApp {
                 item(ui, l == i18n::current(), &text, Choice::Language(l));
             }
         }
-        item(ui, false, tx.show_hide, Choice::Toggle);
-        item(ui, false, &format!("{} (X)", tx.convert), Choice::Convert);
         item(ui, false, tx.settings, Choice::Settings);
         ui.separator();
         item(ui, false, &format!("{} (H)", tx.help), Choice::Help);

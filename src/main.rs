@@ -1158,9 +1158,9 @@ mod tray {
         menu.append(&doy_week)?;
         menu.append_items(&[
             &PredefinedMenuItem::separator(),
-            &lang_menu,
             &toggle,
             &convert,
+            &lang_menu,
             &settings,
             &PredefinedMenuItem::separator(),
             &help,

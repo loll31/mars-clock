@@ -34,7 +34,7 @@ Icône de la zone de notification :
 | Action | Effet |
 |---|---|
 | Clic gauche | Afficher / cacher l'horloge |
-| Clic droit | Menu : choix du rover, heures sur Terre, langue, afficher / cacher, Convertir une heure, Réglages, Aide (touches et méthode de calcul), À propos, Quitter |
+| Clic droit | Menu : choix du rover, heures sur Terre, afficher / cacher, Convertir une heure, langue, Réglages, Aide (touches et méthode de calcul), À propos, Quitter |
 
 Le menu de l'icône affiche l'heure locale des centres de la mission, avec leur
 décalage UTC (heure d'été comprise) : **JPL** (Pasadena), **LANL** (Los Alamos)
