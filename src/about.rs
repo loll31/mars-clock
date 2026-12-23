@@ -21,7 +21,7 @@ const LICENCES: [&str; 2] =
 const CHANGELOG: &str = include_str!("../CHANGELOG.md");
 
 /// Mots du texte affichés comme des liens.
-const LINKS: [(&str, &str); 8] = [
+const LINKS: [(&str, &str); 9] = [
     ("Curiosity", "https://science.nasa.gov/mission/msl-curiosity/"),
     ("Perseverance", "https://science.nasa.gov/mission/mars-2020-perseverance/"),
     ("CCAM", "https://cnes.fr/en/projects/chemcam"),
@@ -30,6 +30,7 @@ const LINKS: [(&str, &str); 8] = [
     ("Mars24", "https://www.giss.nasa.gov/tools/mars24/help/algorithm.html"),
     ("NASA GISS", "https://www.giss.nasa.gov/"),
     ("MIT", "https://opensource.org/license/mit"),
+    ("LJR", "https://github.com/loll31/mars-clock"),
 ];
 
 pub struct State {
@@ -307,7 +308,7 @@ mod tests {
     #[test]
     fn every_link_is_in_every_language() {
         for lang in Lang::ALL {
-            let text = lang.texts().about_text;
+            let text = format!("{}\n\n{}", lang.texts().about_text, crate::COPYRIGHT);
             let found: Vec<_> = text.lines().flat_map(split_links).filter_map(|p| p.1).collect();
             for (word, url) in LINKS {
                 assert_eq!(found.iter().filter(|u| **u == url).count(), 1, "{word} {lang:?}");
@@ -349,7 +350,7 @@ mod tests {
     /// Les avis obligatoires accompagnent l'application.
     #[test]
     fn licences_cover_direct_dependencies() {
-        assert!(LICENCES[0].contains(crate::COPYRIGHT.trim_start_matches("© ")));
+        assert!(LICENCES[0].contains("Copyright (c) 2026 Laurent JR"));
         let toml = include_str!("../Cargo.toml");
         let deps = toml.split("[dependencies]").nth(1).unwrap().split("\n[").next().unwrap();
         for name in deps.lines().filter_map(|l| l.split_once(" = ")).map(|(n, _)| n) {

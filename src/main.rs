@@ -1498,8 +1498,8 @@ macro_rules! version_name {
 }
 version_name!("Chambeyron", photo: "LJR");
 
-/// Titulaire des droits : le même que dans `LICENSE`.
-const COPYRIGHT: &str = "© 2026 Laurent JR";
+/// Titulaire des droits, affiché dans « À propos » (nom complet dans `LICENSE`).
+const COPYRIGHT: &str = "© 2026 LJR";
 
 /// Texte de « À propos » : version, nom de version et copyright.
 fn about_text() -> String {
