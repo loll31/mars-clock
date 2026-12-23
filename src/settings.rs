@@ -105,7 +105,13 @@ impl MarsClockApp {
         let level = self.window_level();
         let Some(st) = &mut self.settings else { return };
 
-        let builder = dialog(&own_title(tr().settings), SIZE, level);
+        #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+        let mut size = SIZE;
+        #[cfg(target_os = "linux")]
+        if crate::linux::is_wayland() {
+            size[1] += 32.0; // ligne sur `--toggle`
+        }
+        let builder = dialog(&own_title(tr().settings), size, level);
         let st_ref = &*st;
         let view = View {
             shortcut: &self.shortcut,
@@ -261,6 +267,10 @@ fn contents(ui: &mut egui::Ui, st: &State, view: &View<'_>, act: &mut Actions) {
         ui.label(RichText::new(text).color(ui.visuals().error_fg_color));
     }
     ui.label(small(tx.shortcut_hint.to_string()));
+    #[cfg(target_os = "linux")]
+    if crate::linux::is_wayland() {
+        ui.label(small(tx.shortcut_wayland.to_string()));
+    }
 
     ui.add_space(6.0);
     ui.separator();

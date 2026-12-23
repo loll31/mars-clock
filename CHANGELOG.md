@@ -3,6 +3,15 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 numéros de version selon le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.2.0] « Chambeyron » — non publiée
+
+### Ajouté
+
+- Version Linux (PC 64 bits) : un seul fichier à lancer, sans rien installer, sur
+  les distributions à glibc 2.28 ou plus récente.
+- Linux : commande `mars-clock --toggle` pour afficher ou cacher l'horloge, à
+  associer à une touche dans les réglages du bureau (utile sous Wayland).
+
 ## [1.1.0] « Chambeyron » — 2026-12-22
 
 ### Ajouté
@@ -59,6 +68,7 @@ Première version publiée.
 - Lancement à l'ouverture de session (option).
 - Vérification des nouvelles versions sur GitHub.
 
+[1.2.0]: https://github.com/loll31/mars-clock/compare/v1.1.0...HEAD
 [1.1.0]: https://github.com/loll31/mars-clock/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/loll31/mars-clock/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/loll31/mars-clock/releases/tag/v1.0.0

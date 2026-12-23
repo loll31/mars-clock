@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Génère THIRD-PARTY-LICENSES.txt : avis de copyright et licences des
-bibliothèques et polices compilées dans Mars Clock (macOS et Windows).
+bibliothèques et polices compilées dans Mars Clock (macOS, Windows et Linux).
 
 À relancer après tout changement de dépendance :
     python3 packaging/licences.py
@@ -11,7 +11,8 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-TARGETS = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-pc-windows-msvc"]
+TARGETS = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-pc-windows-msvc",
+           "x86_64-unknown-linux-gnu"]
 # Licences acceptées : permissives, plus MPL-2.0 (copyleft limité à ses propres fichiers).
 ACCEPTED = {
     "MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "0BSD", "BSL-1.0",

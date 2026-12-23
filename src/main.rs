@@ -13,6 +13,8 @@ mod flags;
 mod hotkey;
 mod i18n;
 mod icon;
+#[cfg(target_os = "linux")]
+mod linux;
 mod position;
 mod settings;
 mod theme;
@@ -212,6 +214,9 @@ struct MarsClockApp {
     /// Langue appliquée aux menus de l'icône.
     #[serde(skip)]
     tray_lang: Option<Lang>,
+    #[cfg(target_os = "linux")]
+    #[serde(skip)]
+    linux: linux::State,
 }
 
 /// Commandes du menu de l'icône vers l'application.
@@ -221,6 +226,8 @@ enum Cmd {
     SetLanguage(Lang),
     OpenSettings,
     OpenAbout,
+    #[cfg(target_os = "linux")]
+    OpenHelp,
 }
 
 impl Default for MarsClockApp {
@@ -246,6 +253,8 @@ impl Default for MarsClockApp {
             commands: None,
             tray_rover: None,
             tray_lang: None,
+            #[cfg(target_os = "linux")]
+            linux: linux::State::default(),
         }
     }
 }
@@ -264,6 +273,8 @@ impl MarsClockApp {
         app.zoom = round_zoom(app.zoom);
         i18n::set(app.language.unwrap_or_else(Lang::system));
         window::init(cc);
+        #[cfg(target_os = "linux")]
+        linux::instance::listen(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
         app.hotkey = hotkey::Registrar::new(move || window::toggle(&ctx));
         app.apply_shortcut();
@@ -434,7 +445,8 @@ impl MarsClockApp {
             self.set_zoom(ctx, self.zoom + (k.plus - k.minus) as f32 * ZOOM_STEP);
         }
         // Sans raccourci global ni icône, la fenêtre cachée ne pourrait plus être réaffichée.
-        if k.esc && (self.has_hotkey() || self.has_tray) {
+        // Sous Linux, relancer l'application suffit à la réafficher.
+        if k.esc && (self.has_hotkey() || self.has_tray || cfg!(target_os = "linux")) {
             window::hide(ctx);
         }
     }
@@ -516,7 +528,7 @@ pub struct IRect {
     pub b: i32,
 }
 
-#[cfg_attr(not(windows), allow(dead_code))] // déplacement : Windows seulement
+#[cfg_attr(target_os = "macos", allow(dead_code))] // déplacement : Windows et Linux
 impl IRect {
     fn w(&self) -> i32 {
         self.r - self.l
@@ -527,7 +539,7 @@ impl IRect {
 }
 
 /// Coin haut-gauche de `win` décalé de (dx, dy), gardé dans `area`.
-#[cfg_attr(not(windows), allow(dead_code))] // déplacement : Windows seulement
+#[cfg_attr(target_os = "macos", allow(dead_code))] // déplacement : Windows et Linux
 fn shift_within(win: IRect, dx: i32, dy: i32, area: IRect) -> (i32, i32) {
     let x = (win.l + dx).clamp(area.l, (area.r - win.w()).max(area.l));
     let y = (win.t + dy).clamp(area.t, (area.b - win.h()).max(area.t));
@@ -537,7 +549,7 @@ fn shift_within(win: IRect, dx: i32, dy: i32, area: IRect) -> (i32, i32) {
 /// Écran voisin de `current` dans la direction (dx, dy) (une seule composante
 /// non nulle) : parmi les écrans situés entièrement au-delà du bord concerné,
 /// le plus proche, en préférant les écrans alignés à ceux en diagonale.
-#[cfg_attr(not(windows), allow(dead_code))] // déplacement : Windows seulement
+#[cfg_attr(target_os = "macos", allow(dead_code))] // déplacement : Windows et Linux
 fn neighbour_screen(current: IRect, screens: &[IRect], dx: i32, dy: i32) -> Option<IRect> {
     // Centres ×2 pour rester en entiers.
     let centre = |r: &IRect| (r.l + r.r, r.t + r.b);
@@ -563,7 +575,7 @@ fn neighbour_screen(current: IRect, screens: &[IRect], dx: i32, dy: i32) -> Opti
 
 /// Position de `win` transportée de l'écran `from` vers `to`, à la même place
 /// relative (proportionnelle), gardée dans `to`.
-#[cfg_attr(not(windows), allow(dead_code))] // déplacement : Windows seulement
+#[cfg_attr(target_os = "macos", allow(dead_code))] // déplacement : Windows et Linux
 fn carry_over(win: IRect, from: IRect, to: IRect) -> (i32, i32) {
     let place = |pos: i32, from_start: i32, from_room: i32, to_start: i32, to_room: i32| {
         let frac = if from_room > 0 {
@@ -656,6 +668,11 @@ mod window {
             super::win32::move_to(h, x, y);
             return;
         }
+        #[cfg(target_os = "linux")]
+        if let Some((win, from, _)) = super::linux::placement(ctx) {
+            super::linux::move_to(ctx, super::shift_within(win, dx, dy, from));
+            return;
+        }
         // Autres systèmes : via egui, limité à l'écran courant.
         let (outer, monitor) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().monitor_size));
         if let (Some(outer), Some(monitor)) = (outer, monitor) {
@@ -679,9 +696,16 @@ mod window {
                 super::win32::move_to(h, x, y);
             }
         }
+        #[cfg(target_os = "linux")]
+        if let Some((win, from, screens)) = super::linux::placement(_ctx) {
+            if let Some(to) = super::neighbour_screen(from, &screens, _dx, _dy) {
+                super::linux::move_to(_ctx, super::carry_over(win, from, to));
+            }
+        }
     }
 
     /// Ouvre le menu de l'icône à la position de la souris, sur la fenêtre.
+    #[cfg(not(target_os = "linux"))]
     pub fn popup_menu() {
         #[cfg(windows)]
         if let Some(&h) = HWND.get() {
@@ -918,6 +942,13 @@ mod tray {
         }
     }
 
+    /// Retire l'icône.
+    #[cfg(target_os = "linux")]
+    pub fn remove() {
+        let tray = TRAY.with(|t| t.borrow_mut().take());
+        drop(tray);
+    }
+
     /// Coche le rover affiché.
     pub fn set_rover(rover: RoverId) {
         with_tray(|t| {
@@ -973,10 +1004,15 @@ mod tray {
             t.lang_menu.set_icon(flag_icon(i18n::current()));
             for (l, item) in &t.langs {
                 // Windows dessine l'icône à la place de la coche : ✓ à droite.
-                let mark = if *l == i18n::current() { "\t✓" } else { "" };
+                let mark = match *l == i18n::current() {
+                    true if cfg!(target_os = "linux") => " ✓",
+                    true => "\t✓",
+                    false => "",
+                };
                 item.set_text(format!("{}{mark}", l.native_name()));
             }
             t.toggle.set_text(match shortcut_label() {
+                Some(k) if cfg!(target_os = "linux") => format!("{} ({k})", tx.show_hide),
                 Some(k) => format!("{}\t{k}", tx.show_hide),
                 None => tx.show_hide.to_string(),
             });
@@ -1010,7 +1046,12 @@ mod tray {
             let minute = now.timestamp().div_euclid(60);
             if t.clocks_minute.replace(minute) != minute {
                 for (item, site) in t.clocks.iter().zip(&EARTH_SITES) {
-                    item.set_text(earth_clock_label(site, now));
+                    let label = earth_clock_label(site, now);
+                    // Les menus Linux n'alignent pas les tabulations.
+                    item.set_text(match cfg!(target_os = "linux") {
+                        true => label.replace('\t', "  "),
+                        false => label,
+                    });
                 }
                 t.doy_week.set_text(doy_week_label(chrono::Local::now().date_naive()));
             }
@@ -1096,8 +1137,16 @@ mod tray {
                 let _ = tx.send(Cmd::OpenSettings);
                 window::show(&menu_ctx);
             } else if id == &help_id {
-                let key = shortcut_label().unwrap_or_else(|| "—".into());
-                super::show_info(tr().help_title, tr().help_text(&key));
+                #[cfg(not(target_os = "linux"))]
+                {
+                    let key = shortcut_label().unwrap_or_else(|| "—".into());
+                    super::show_info(tr().help_title, tr().help_text(&key));
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    let _ = tx.send(Cmd::OpenHelp);
+                    window::show(&menu_ctx);
+                }
             } else if id == &about_id {
                 let _ = tx.send(Cmd::OpenAbout);
                 window::show(&menu_ctx);
@@ -1259,8 +1308,19 @@ mod update {
     pub const USER_AGENT: &str = concat!("mars-clock/", env!("CARGO_PKG_VERSION"));
 
     pub fn agent() -> ureq::Agent {
+        #[cfg(not(target_os = "linux"))]
         let tls = ureq::tls::TlsConfig::builder()
             .provider(ureq::tls::TlsProvider::NativeTls)
+            .build();
+        // `ring` plutôt qu'`aws-lc-rs`, plus lourd à compiler ; l'échange de clés
+        // post-quantique qui lui manque est inutile pour lire des données publiques.
+        #[cfg(target_os = "linux")]
+        #[allow(deprecated)]
+        let tls = ureq::tls::TlsConfig::builder()
+            .provider(ureq::tls::TlsProvider::Rustls)
+            .unversioned_rustls_crypto_provider(std::sync::Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))
             .build();
         ureq::Agent::config_builder()
             .tls_config(tls)
@@ -1393,7 +1453,8 @@ fn open_url(url: &str) {
 }
 
 /// Boîte de dialogue d'information. Sous Windows elle tourne sur son propre
-/// fil pour ne pas figer l'horloge.
+/// fil pour ne pas figer l'horloge. (Linux : fenêtre d'aide de `linux`.)
+#[cfg(not(target_os = "linux"))]
 fn show_info(title: &'static str, text: String) {
     let dialog = move || {
         rfd::MessageDialog::new()
@@ -1419,6 +1480,14 @@ impl eframe::App for MarsClockApp {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, eframe::APP_KEY, self);
+    }
+
+    /// Retire l'icône avant la fin du fil principal, où elle ne pourrait plus
+    /// s'arrêter proprement, et libère la place pour la prochaine horloge.
+    #[cfg(target_os = "linux")]
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        tray::remove();
+        linux::instance::stop();
     }
 
     /// Sauvegarde fréquente des réglages (rover, langue, taille, position),
@@ -1449,11 +1518,17 @@ impl eframe::App for MarsClockApp {
         };
         for cmd in commands {
             match cmd {
-                Cmd::SetRover(r) => self.select_rover(r),
+                Cmd::SetRover(r) => {
+                    self.select_rover(r);
+                    // Le menu a pu décocher lui-même l'entrée choisie.
+                    self.tray_rover = None;
+                }
                 Cmd::SetView(v) => self.view = v,
                 Cmd::SetLanguage(l) => self.language = Some(l),
                 Cmd::OpenSettings => self.open_settings(),
                 Cmd::OpenAbout => self.open_about(ctx),
+                #[cfg(target_os = "linux")]
+                Cmd::OpenHelp => self.linux.open_help(),
             }
         }
         self.handle_keys(ctx);
@@ -1555,6 +1630,9 @@ impl eframe::App for MarsClockApp {
             // Clic droit : même menu natif que l'icône de notification (un menu
             // egui serait coupé par la petite fenêtre).
             if bg.secondary_clicked() {
+                #[cfg(target_os = "linux")]
+                self.linux.open_menu(ctx, bg.interact_pointer_pos());
+                #[cfg(not(target_os = "linux"))]
                 window::popup_menu();
             }
         });
@@ -1571,6 +1649,8 @@ impl eframe::App for MarsClockApp {
         }
         self.show_settings(ctx);
         self.show_about(ctx);
+        #[cfg(target_os = "linux")]
+        self.show_linux(ctx);
         tray::refresh_clocks();
         tray::refresh_update();
 
@@ -1580,7 +1660,12 @@ impl eframe::App for MarsClockApp {
 }
 
 fn main() -> eframe::Result {
-    let options = eframe::NativeOptions {
+    #[cfg(target_os = "linux")]
+    if !linux::instance::start() {
+        return Ok(()); // l'horloge déjà lancée a reçu la demande
+    }
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(WINDOW_SIZE)
             .with_decorations(false)
@@ -1596,6 +1681,8 @@ fn main() -> eframe::Result {
         persist_window: true,
         ..Default::default()
     };
+    #[cfg(target_os = "linux")]
+    linux::configure(&mut options);
     eframe::run_native(
         "Mars Clock",
         options,

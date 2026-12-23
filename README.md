@@ -8,8 +8,8 @@ Time) et l'heure UTC terrestre.
 Fenêtre sans bordure, coins arrondis, toujours au premier plan, déplaçable à la
 souris. Pas de bouton dans la barre des tâches : l'application vit dans la zone
 de notification (icône de planète orange, à côté de l'horloge Windows). Écrit en Rust avec [egui/eframe](https://github.com/emilk/egui) —
-fonctionne sous **Windows 10/11** et **macOS** (Tahoe et suivants, Intel ou
-Apple Silicon).
+fonctionne sous **Windows 10/11**, **macOS** (Tahoe et suivants, Intel ou
+Apple Silicon) et **Linux** (PC 64 bits).
 
 ## Utilisation
 
@@ -76,7 +76,8 @@ connexion, les dernières valeurs connues sont conservées.
 
 L'option « Lancer à l'ouverture de session » des réglages inscrit l'horloge au
 démarrage de la session (clé `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`,
-valeur « Mars Clock » sous Windows ; LaunchAgent sous macOS). Elle enregistre le
+valeur « Mars Clock » sous Windows ; LaunchAgent sous macOS ;
+`~/.config/autostart` sous Linux). Elle enregistre le
 chemin de l'exécutable en cours : si on déplace le programme, il suffit de le
 relancer une fois, l'inscription est mise à jour au démarrage.
 
@@ -95,7 +96,7 @@ permet de tester avec un autre dépôt.
 
 ### Provenance des binaires
 
-Les binaires publiés (exe Windows et app macOS) sont **générés par la chaîne de
+Les binaires publiés (exe Windows, app macOS et archive Linux) sont **générés par la chaîne de
 build de GitHub** (GitHub Actions) à partir du code de ce dépôt : aucun n'est
 compilé ailleurs puis déposé. Chacun porte une attestation de provenance signée,
 que tout le monde peut vérifier :
@@ -114,14 +115,14 @@ gh attestation verify <fichier> --repo loll31/mars-clock
    le nom et l'auteur de la photo dans `version_name!` (`src/main.rs`).
 2. Pousser l'étiquette correspondante : `git tag v1.1.0 && git push origin v1.1.0`.
 3. Le workflow GitHub « Compilation » crée la release et y joint l'exe
-   Windows. Il compile aussi l'app macOS, **sans la publier** : elle reste
-   téléchargeable dans les artefacts de l'exécution (onglet *Actions*).
+   Windows. Il compile aussi l'app macOS et l'archive Linux, **sans les publier** :
+   elles restent téléchargeables dans les artefacts de l'exécution (onglet *Actions*).
 4. Après l'avoir testée sur un Mac, lancer le workflow « Publier la version
    Mac » (onglet *Actions* → *Run workflow*) avec le numéro de l'exécution et
    l'étiquette : il joint à la release le fichier testé, sans le recompiler.
 
 Le workflow « Compilation » peut aussi être lancé à la main pour obtenir les
-deux versions sans rien publier. En indiquant l'étiquette d'une release
+trois versions sans rien publier. En indiquant l'étiquette d'une release
 existante, il recompile son exe Windows et remplace celui en ligne. Ne jamais
 joindre à une release un fichier compilé sur un poste de travail.
 
@@ -138,7 +139,8 @@ pour ne jamais perdre la fenêtre.
 
 La langue, le raccourci, la longitude, la couleur du fond, le rover, l'heure affichée, la taille, la position de la fenêtre et l'option
 « premier plan » sont mémorisés entre les lancements (fichier
-`%APPDATA%\Mars Clock\data\app.ron` sous Windows, enregistré toutes les
+`%APPDATA%\Mars Clock\data\app.ron` sous Windows,
+`~/.local/share/mars-clock/app.ron` sous Linux, enregistré toutes les
 5 secondes et à la fermeture).
 
 ## Compilation
@@ -175,7 +177,37 @@ Confidentialité et sécurité → « Ouvrir quand même », ou lancer
 Sur macOS, l'horloge s'installe dans la barre des menus, sans icône dans le
 Dock. Le raccourci global par défaut y est ⌃⌥⌘R (Control+Option+Commande+R) : ⌃⌥R est
 souvent pris par les gestionnaires de fenêtres comme Magnet. L'envoi de l'horloge
-sur un autre écran (Ctrl + flèche) ne fonctionne pour l'instant que sous Windows.
+sur un autre écran (Ctrl + flèche) ne fonctionne pas encore sur Mac.
+
+### Linux (PC 64 bits)
+
+`mars-clock` est un seul fichier, à lancer depuis n'importe quel dossier.
+`installer.sh`, facultatif, le copie dans `~/.local/bin` et l'ajoute au menu des
+applications, sans droits d'administrateur (`installer.sh --retirer` l'enlève).
+
+Il n'est pas entièrement statique : l'affichage passe par le pilote OpenGL de la
+machine, qu'un exécutable statique ne peut pas charger. Il demande seulement ce que
+fournit un bureau courant : une glibc 2.28 ou plus récente (Debian 10,
+Ubuntu 20.04, Fedora 29, RHEL 8…), les bibliothèques X11 (dont `libxkbcommon-x11`) et un
+pilote OpenGL. Les distributions sans glibc (Alpine) ne conviennent pas.
+
+- **Wayland** : l'horloge y tourne par XWayland, car Wayland interdit à une fenêtre
+  de se placer elle-même. Le raccourci global peut y rester sans effet : associer
+  plutôt une touche à la commande `mars-clock --toggle` dans les réglages du bureau.
+- **Icône** : GNOME ne l'affiche qu'avec l'extension « AppIndicator » (présente
+  dans Ubuntu). Sans elle, le clic droit sur l'horloge donne le même menu.
+- Une seule horloge tourne à la fois : relancer l'application réaffiche celle qui
+  est cachée.
+
+Compilation (un compilateur C suffit, ni GTK ni OpenSSL) :
+
+```
+cargo build --release --target x86_64-unknown-linux-gnu
+packaging/linux/archive.sh target/x86_64-unknown-linux-gnu/release/mars-clock
+```
+
+L'exécutable demande une glibc au moins aussi récente que celle de la machine qui le
+compile : GitHub utilise pour cela une image à glibc 2.28.
 
 ## Exactitude
 
