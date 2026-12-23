@@ -16,6 +16,11 @@ numéros de version selon le [versionnage sémantique](https://semver.org/lang/f
 - Linux : commande `mars-clock --toggle` pour afficher ou cacher l'horloge, à
   associer à une touche dans les réglages du bureau (utile sous Wayland).
 
+### Modifié
+
+- + et − ne changent que la taille de l'horloge ; les autres fenêtres gardent la leur.
+- Menu : Langue se trouve juste avant Réglages.
+
 ## [1.1.0] « Chambeyron » — 2026-12-22
 
 ### Ajouté

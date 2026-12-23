@@ -208,9 +208,6 @@ struct MarsClockApp {
     /// Premier affichage déjà traité (non persisté).
     #[serde(skip)]
     sized: bool,
-    /// Redimensionner la fenêtre à la prochaine image, une fois le zoom appliqué.
-    #[serde(skip)]
-    resize_pending: bool,
     /// Enregistrement du raccourci global ; `None` si le système le refuse.
     #[serde(skip)]
     hotkey: Option<hotkey::Registrar>,
@@ -267,7 +264,6 @@ impl Default for MarsClockApp {
             background: theme::DEFAULT_BACKGROUND,
             zoom: 1.0,
             sized: false,
-            resize_pending: false,
             hotkey: None,
             settings: None,
             about: None,
@@ -286,6 +282,10 @@ impl MarsClockApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         // Sombre même si le système est en thème clair (fenêtre des réglages).
         cc.egui_ctx.set_theme(egui::Theme::Dark);
+        // Le zoom ne concerne que l'horloge : celui d'egui, commun à toutes les
+        // fenêtres et mémorisé par les versions précédentes, reste à 1.
+        cc.egui_ctx.set_zoom_factor(1.0);
+        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         // Textes non sélectionnables : ils ne captent pas les clics, toute la
         // carte sert à déplacer la fenêtre et au clic droit.
         cc.egui_ctx.all_styles_mut(|s| s.interaction.selectable_labels = false);
@@ -367,9 +367,8 @@ impl MarsClockApp {
 
     fn set_zoom(&mut self, ctx: &egui::Context, zoom: f32) {
         self.zoom = round_zoom(zoom);
-        ctx.set_zoom_factor(self.zoom);
-        // La taille en points est convertie avec le nouveau zoom à l'image suivante.
-        self.resize_pending = true;
+        let size = egui::Vec2::from(WINDOW_SIZE) * self.zoom;
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
         ctx.request_repaint();
     }
 
@@ -1581,9 +1580,6 @@ impl eframe::App for MarsClockApp {
             self.sized = true;
             self.set_zoom(ctx, self.zoom);
             ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(self.window_level()));
-        } else if self.resize_pending {
-            self.resize_pending = false;
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(WINDOW_SIZE.into()));
         }
         let commands: Vec<Cmd> = match &self.commands {
             Some(rx) => rx.try_iter().collect(),
@@ -1611,13 +1607,17 @@ impl eframe::App for MarsClockApp {
         let mt = mars_time(unix, rd, self.longitude(self.rover));
 
         let colors = theme::Theme::new(self.background);
+        let z = self.zoom;
         let card = egui::Frame::none()
             .fill(colors.background)
-            .rounding(Rounding::same(16.0))
-            .stroke(Stroke::new(1.0_f32, colors.border))
-            .inner_margin(Margin::symmetric(16.0, 12.0));
+            .rounding(Rounding::same(16.0 * z))
+            .stroke(Stroke::new(z, colors.border))
+            .inner_margin(Margin::symmetric(16.0 * z, 12.0 * z));
 
         egui::CentralPanel::default().frame(card).show(ctx, |ui| {
+            let spacing = ui.spacing_mut();
+            spacing.item_spacing *= z;
+            spacing.interact_size *= z;
             // Contenu selon la vue : (titre, lieu, coin droit, étiquette, heure).
             let utc_hm = format!("UTC {}", utc.format("%H:%M"));
             let (title, place, corner, tag, time) = match self.view {
@@ -1656,25 +1656,25 @@ impl eframe::App for MarsClockApp {
             // Ligne 1 : pastille + rover ou centre | lieu | coin droit.
             ui.horizontal(|ui| {
                 let (dot, _) =
-                    ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
-                ui.painter().circle_filled(dot.center(), 4.5, colors.accent);
+                    ui.allocate_exact_size(egui::Vec2::splat(12.0 * z), egui::Sense::hover());
+                ui.painter().circle_filled(dot.center(), 4.5 * z, colors.accent);
                 ui.label(
                     RichText::new(title)
                         .color(colors.title)
-                        .size(14.0)
+                        .size(14.0 * z)
                         .strong(),
                 );
-                ui.label(RichText::new(format!("|  {place}")).size(12.0).color(colors.dim));
+                ui.label(RichText::new(format!("|  {place}")).size(12.0 * z).color(colors.dim));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new(corner).size(12.0).color(colors.faint));
+                    ui.label(RichText::new(corner).size(12.0 * z).color(colors.faint));
                 });
             });
 
-            ui.add_space(4.0);
+            ui.add_space(4.0 * z);
 
             // Ligne 2 : étiquette (SOL ####, UTC±X) et heure, centrées.
             ui.vertical_centered(|ui| {
-                let font = FontId::monospace(26.0);
+                let font = FontId::monospace(26.0 * z);
                 let mut job = egui::text::LayoutJob::default();
                 job.append(
                     &format!("{tag}  "),

@@ -25,7 +25,7 @@ Apple Silicon) et **Linux** (PC 64 bits).
 | H | Aide |
 | ← ↑ → ↓ | Déplacer la fenêtre, sans sortir de l'écran (Maj : pas de 1 px) |
 | Ctrl + flèche | Envoyer la fenêtre sur l'écran voisin dans cette direction |
-| + / − | Agrandir / réduire le texte et la fenêtre (60 % à 300 %) |
+| + / − | Agrandir / réduire l'horloge (60 % à 300 %) ; les autres fenêtres gardent leur taille |
 | Échap ou double-clic | Cacher la fenêtre |
 | Ctrl+Alt+R (macOS : ⌃⌥⌘R) | Afficher / cacher la fenêtre (raccourci global, modifiable dans les réglages) |
 
