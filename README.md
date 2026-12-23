@@ -21,6 +21,7 @@ Apple Silicon) et **Linux** (PC 64 bits).
 | C / P | Curiosity / Perseverance |
 | J / L / T | JPL (Pasadena) / LANL (Los Alamos) / CNES (Toulouse) |
 | U | Temps universel (UTC) |
+| H | Ouvrir la fenêtre « Convertir une heure » |
 | ← ↑ → ↓ | Déplacer la fenêtre, sans sortir de l'écran (Maj : pas de 1 px) |
 | Ctrl + flèche | Envoyer la fenêtre sur l'écran voisin dans cette direction |
 | + / − | Agrandir / réduire le texte et la fenêtre (60 % à 300 %) |
@@ -74,11 +75,11 @@ connexion, les dernières valeurs connues sont conservées.
 
 ### Convertir une heure
 
-« Convertir une heure… » (menu de l'icône ou clic droit) convertit dans les deux
+« Convertir une heure… » (menu de l'icône, clic droit ou touche H) convertit dans les deux
 sens entre le sol et l'heure LMST du rover choisi et une date et une heure sur
 Terre : modifier un côté calcule l'autre, à la seconde près. L'heure terrestre
 est au choix celle de l'ordinateur, du JPL, du LANL, du CNES ou UTC, heure d'été
-comprise. Le calcul suit la longitude choisie dans les réglages, comme l'horloge.
+comprise. Le calcul suit la longitude choisie dans les réglages, comme l'horloge, et la fenêtre reprend sa couleur de fond.
 
 ### Lancement à l'ouverture de session
 

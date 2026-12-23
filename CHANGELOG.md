@@ -8,7 +8,8 @@ numéros de version selon le [versionnage sémantique](https://semver.org/lang/f
 ### Ajouté
 
 - « Convertir une heure… » : conversion dans les deux sens entre l'heure LMST d'un
-  rover et l'heure sur Terre (ordinateur, JPL, LANL, CNES ou UTC).
+  rover et l'heure sur Terre (ordinateur, JPL, LANL, CNES ou UTC). La touche H
+  l'ouvre depuis l'horloge.
 - Version Linux (PC 64 bits) : un seul fichier à lancer, sans rien installer, sur
   les distributions à glibc 2.28 ou plus récente.
 - Linux : commande `mars-clock --toggle` pour afficher ou cacher l'horloge, à

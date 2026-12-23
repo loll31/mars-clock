@@ -3,7 +3,7 @@
 
 use crate::i18n::tr;
 use crate::settings::dialog;
-use crate::theme::{ACCENT, DIM};
+use crate::theme::Theme;
 use crate::{doy_week_label, utc_offset_label, window, MarsClockApp, RoverData, RoverId, EARTH_SITES};
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, NaiveTime, Offset, TimeZone, Utc};
 use eframe::egui::{self, Key, RichText, ViewportCommand};
@@ -198,11 +198,13 @@ impl MarsClockApp {
             st.write_earth();
         }
 
+        // Mêmes couleurs que l'horloge.
+        let colors = Theme::new(self.background);
         let builder = dialog(&crate::settings::own_title(tr().convert), SIZE, self.window_level());
         let close = ctx.show_viewport_immediate(viewport_id(), builder, |ctx, _| {
             let close = egui::CentralPanel::default()
-                .frame(egui::Frame::central_panel(&ctx.style()).inner_margin(18.0))
-                .show(ctx, |ui| contents(ui, &mut st))
+                .frame(egui::Frame::none().fill(colors.background).inner_margin(18.0))
+                .show(ctx, |ui| contents(ui, &mut st, &colors))
                 .inner;
             close || ctx.input(|i| i.viewport().close_requested() || i.key_pressed(Key::Escape))
         });
@@ -221,8 +223,10 @@ impl MarsClockApp {
 }
 
 /// Contenu de la fenêtre ; `true` pour fermer.
-fn contents(ui: &mut egui::Ui, st: &mut State) -> bool {
+fn contents(ui: &mut egui::Ui, st: &mut State, colors: &Theme) -> bool {
     let tx = tr();
+    let visuals = colors.visuals();
+    *ui.visuals_mut() = visuals.clone();
     // Hauteur des champs, pour y centrer les textes voisins.
     ui.spacing_mut().interact_size.y = 24.0;
     let field = |ui: &mut egui::Ui, text: &mut String, width: f32| {
@@ -240,7 +244,7 @@ fn contents(ui: &mut egui::Ui, st: &mut State) -> bool {
     });
 
     ui.add_space(12.0);
-    ui.label(RichText::new(tx.convert_mars).color(ACCENT));
+    ui.label(RichText::new(tx.convert_mars).color(colors.accent));
     ui.add_space(2.0);
     ui.horizontal(|ui| {
         ui.label("Sol");
@@ -254,7 +258,7 @@ fn contents(ui: &mut egui::Ui, st: &mut State) -> bool {
     });
 
     ui.add_space(12.0);
-    ui.label(RichText::new(tx.earth_time).color(ACCENT));
+    ui.label(RichText::new(tx.earth_time).color(colors.accent));
     ui.add_space(2.0);
     ui.horizontal(|ui| {
         let mut edited = field(ui, &mut st.date, 100.0);
@@ -264,6 +268,7 @@ fn contents(ui: &mut egui::Ui, st: &mut State) -> bool {
         }
         let zone = st.zone;
         egui::ComboBox::from_id_salt("zone").width(150.0).selected_text(zone.label()).show_ui(ui, |ui| {
+            *ui.visuals_mut() = visuals.clone(); // la liste est une couche à part
             for z in Zone::ALL {
                 ui.selectable_value(&mut st.zone, z, z.label());
             }
@@ -277,14 +282,14 @@ fn contents(ui: &mut egui::Ui, st: &mut State) -> bool {
     ui.add_space(4.0);
     let small = |s: String| RichText::new(s).size(11.0);
     if st.invalid {
-        ui.label(small(tx.convert_invalid.to_string()).color(ui.visuals().error_fg_color));
+        ui.label(small(tx.convert_invalid.to_string()).color(colors.error));
     } else if let Some((local, offset)) = st.zone.local(st.unix.round() as i64) {
         let text = format!("{} · {}", utc_offset_label(offset), doy_week_label(local.date()));
-        ui.label(small(text).color(DIM));
+        ui.label(small(text).color(colors.dim));
     }
 
     ui.add_space(10.0);
-    ui.label(small(tx.convert_hint.to_string()).color(DIM));
+    ui.label(small(tx.convert_hint.to_string()).color(colors.dim));
     ui.add_space(10.0);
     ui.horizontal(|ui| {
         if ui.button(tx.convert_now).clicked() {

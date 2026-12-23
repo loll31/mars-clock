@@ -208,6 +208,7 @@ Page préc. / Page suiv.   heure affichée : rover, JPL, LANL, Toulouse
 C / P   Curiosity / Perseverance
 J / L / T   JPL (Pasadena) / LANL (Los Alamos) / CNES (Toulouse)
 U   temps universel coordonné (UTC)
+H   convertir une heure du rover en heure sur Terre, et inversement
 ← ↑ → ↓   déplacer l'horloge sans sortir de l'écran (Maj : pas fin)
 Ctrl + flèche   envoyer l'horloge sur l'écran voisin dans cette direction
 + / −   agrandir / réduire (60 % à 300 %)
@@ -297,6 +298,7 @@ Page Up / Page Down   displayed time: rover, JPL, LANL, Toulouse
 C / P   Curiosity / Perseverance
 J / L / T   JPL (Pasadena) / LANL (Los Alamos) / CNES (Toulouse)
 U   Coordinated Universal Time (UTC)
+H   convert a rover time to a time on Earth, and back
 ← ↑ → ↓   move the clock without leaving the screen (Shift: fine steps)
 Ctrl + arrow   send the clock to the neighbouring screen in that direction
 + / −   enlarge / shrink (60 % to 300 %)
@@ -386,6 +388,7 @@ Bild↑ / Bild↓   angezeigte Uhrzeit: Rover, JPL, LANL, Toulouse
 C / P   Curiosity / Perseverance
 J / L / T   JPL (Pasadena) / LANL (Los Alamos) / CNES (Toulouse)
 U   Koordinierte Weltzeit (UTC)
+H   Roverzeit in Erdzeit umrechnen und umgekehrt
 ← ↑ → ↓   Uhr verschieben, ohne den Bildschirm zu verlassen (Umschalt: feine Schritte)
 Strg + Pfeil   Uhr auf den benachbarten Bildschirm in dieser Richtung verschieben
 + / −   vergrößern / verkleinern (60 % bis 300 %)
@@ -475,6 +478,7 @@ Re Pág / Av Pág   hora mostrada: rover, JPL, LANL, Toulouse
 C / P   Curiosity / Perseverance
 J / L / T   JPL (Pasadena) / LANL (Los Alamos) / CNES (Toulouse)
 U   tiempo universal coordinado (UTC)
+H   convertir una hora del rover en hora terrestre, y viceversa
 ← ↑ → ↓   mover el reloj sin salir de la pantalla (Mayús: pasos finos)
 Ctrl + flecha   enviar el reloj a la pantalla vecina en esa dirección
 + / −   agrandar / reducir (del 60 % al 300 %)
@@ -564,6 +568,7 @@ Pag↑ / Pag↓   ora visualizzata: rover, JPL, LANL, Toulouse
 C / P   Curiosity / Perseverance
 J / L / T   JPL (Pasadena) / LANL (Los Alamos) / CNES (Toulouse)
 U   tempo coordinato universale (UTC)
+H   convertire un'ora del rover in ora terrestre, e viceversa
 ← ↑ → ↓   spostare l'orologio senza uscire dallo schermo (Maiusc: passi fini)
 Ctrl + freccia   spostare l'orologio sullo schermo vicino in quella direzione
 + / −   ingrandire / ridurre (dal 60 % al 300 %)
@@ -653,6 +658,7 @@ PgUp / PgDn   показываемое время: марсоход, JPL, LANL, 
 C / P   Curiosity / Perseverance
 J / L / T   JPL (Pasadena) / LANL (Los Alamos) / CNES (Toulouse)
 U   всемирное координированное время (UTC)
+H   перевести время марсохода в земное и обратно
 ← ↑ → ↓   переместить часы, не выходя за край экрана (Shift: мелкий шаг)
 Ctrl + стрелка   перенести часы на соседний экран в этом направлении
 + / −   увеличить / уменьшить (от 60 % до 300 %)

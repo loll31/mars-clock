@@ -400,6 +400,7 @@ impl MarsClockApp {
             u: bool,
             c: bool,
             p: bool,
+            h: bool,
         }
         // num_presses compte aussi plusieurs appuis (ou répétitions) reçus dans
         // la même image.
@@ -424,6 +425,7 @@ impl MarsClockApp {
                 u: i.key_pressed(Key::U),
                 c: i.key_pressed(Key::C),
                 p: i.key_pressed(Key::P),
+                h: i.key_pressed(Key::H),
             }
         });
 
@@ -448,6 +450,9 @@ impl MarsClockApp {
             }
             if k.p {
                 self.select_rover(RoverId::Perseverance);
+            }
+            if k.h {
+                self.open_convert();
             }
         }
 
@@ -1040,7 +1045,10 @@ mod tray {
                 Some(k) => format!("{}\t{k}", tx.show_hide),
                 None => tx.show_hide.to_string(),
             });
-            t.convert.set_text(tx.convert);
+            t.convert.set_text(match cfg!(target_os = "linux") {
+                true => format!("{} (H)", tx.convert),
+                false => format!("{}\tH", tx.convert),
+            });
             t.help.set_text(tx.help);
             t.about.set_text(tx.about);
             t.quit.set_text(tx.quit);

@@ -375,7 +375,7 @@ impl MarsClockApp {
             }
         }
         item(ui, false, tx.show_hide, Choice::Toggle);
-        item(ui, false, tx.convert, Choice::Convert);
+        item(ui, false, &format!("{} (H)", tx.convert), Choice::Convert);
         item(ui, false, tx.settings, Choice::Settings);
         ui.separator();
         item(ui, false, tx.help, Choice::Help);
