@@ -61,6 +61,10 @@ impl Lang {
 
 static CURRENT: AtomicU8 = AtomicU8::new(0);
 
+/// Tenu par les tests qui changent la langue, commune à tous.
+#[cfg(test)]
+pub static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn set(lang: Lang) {
     CURRENT.store(lang as u8, Ordering::Relaxed);
 }
@@ -178,7 +182,7 @@ static FR: Texts = Texts {
     convert_computer: "Cet ordinateur",
     convert_now: "Maintenant",
     convert_invalid: "Date ou heure non valable. Formats : AAAA-MM-JJ et HH:MM:SS.",
-    convert_hint: "Modifiez un côté : l'autre est calculé, à la seconde près.",
+    convert_hint: "Modifiez un côté : l'autre est calculé, à la seconde près.\nTab : nombre suivant · + et − : augmenter ou diminuer.",
     shortcut: "Afficher / cacher l'horloge :",
     shortcut_change: "Modifier",
     shortcut_default: "Par défaut",
@@ -269,7 +273,7 @@ static EN: Texts = Texts {
     convert_computer: "This computer",
     convert_now: "Now",
     convert_invalid: "Invalid date or time. Formats: YYYY-MM-DD and HH:MM:SS.",
-    convert_hint: "Edit either side: the other is calculated, to the nearest second.",
+    convert_hint: "Edit either side: the other is calculated, to the nearest second.\nTab: next number · + and −: increase or decrease.",
     shortcut: "Show / hide the clock:",
     shortcut_change: "Change",
     shortcut_default: "Default",
@@ -360,7 +364,7 @@ static DE: Texts = Texts {
     convert_computer: "Dieser Computer",
     convert_now: "Jetzt",
     convert_invalid: "Ungültiges Datum oder ungültige Uhrzeit. Formate: JJJJ-MM-TT und HH:MM:SS.",
-    convert_hint: "Eine Seite ändern: Die andere wird sekundengenau berechnet.",
+    convert_hint: "Eine Seite ändern: Die andere wird sekundengenau berechnet.\nTab: nächste Zahl · + und −: erhöhen oder verringern.",
     shortcut: "Uhr ein- / ausblenden:",
     shortcut_change: "Ändern",
     shortcut_default: "Standard",
@@ -451,7 +455,7 @@ static ES: Texts = Texts {
     convert_computer: "Este ordenador",
     convert_now: "Ahora",
     convert_invalid: "Fecha u hora no válida. Formatos: AAAA-MM-DD y HH:MM:SS.",
-    convert_hint: "Modifique un lado: el otro se calcula, con precisión de un segundo.",
+    convert_hint: "Modifique un lado: el otro se calcula, con precisión de un segundo.\nTab: número siguiente · + y −: aumentar o disminuir.",
     shortcut: "Mostrar / ocultar el reloj:",
     shortcut_change: "Cambiar",
     shortcut_default: "Predeterminado",
@@ -542,7 +546,7 @@ static IT: Texts = Texts {
     convert_computer: "Questo computer",
     convert_now: "Adesso",
     convert_invalid: "Data o ora non valida. Formati: AAAA-MM-GG e HH:MM:SS.",
-    convert_hint: "Modificare un lato: l'altro viene calcolato, al secondo.",
+    convert_hint: "Modificare un lato: l'altro viene calcolato, al secondo.\nTab: numero successivo · + e −: aumentare o diminuire.",
     shortcut: "Mostra / nascondi l'orologio:",
     shortcut_change: "Modifica",
     shortcut_default: "Ripristina",
@@ -633,7 +637,7 @@ static RU: Texts = Texts {
     convert_computer: "Этот компьютер",
     convert_now: "Сейчас",
     convert_invalid: "Неверная дата или время. Форматы: ГГГГ-ММ-ДД и ЧЧ:ММ:СС.",
-    convert_hint: "Измените одну сторону: другая вычисляется с точностью до секунды.",
+    convert_hint: "Измените одну сторону: другая вычисляется с точностью до секунды.\nTab: следующее число · + и −: увеличить или уменьшить.",
     shortcut: "Показать / скрыть часы:",
     shortcut_change: "Изменить",
     shortcut_default: "По умолчанию",

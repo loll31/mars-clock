@@ -9,7 +9,7 @@ numéros de version selon le [versionnage sémantique](https://semver.org/lang/f
 
 - « Convertir une heure… » : conversion dans les deux sens entre l'heure LMST d'un
   rover et l'heure sur Terre (ordinateur, JPL, LANL, CNES ou UTC). La touche X
-  l'ouvre depuis l'horloge.
+  l'ouvre depuis l'horloge ; Tab passe d'un nombre à l'autre, + et − le modifient.
 - Touche H pour l'aide, et double-clic sur l'horloge pour la cacher.
 - Version Linux (PC 64 bits) : un seul fichier à lancer, sans rien installer, sur
   les distributions à glibc 2.28 ou plus récente.

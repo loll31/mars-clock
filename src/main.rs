@@ -1871,6 +1871,7 @@ mod tests {
 
     #[test]
     fn day_of_year_and_iso_week() {
+        let _lock = crate::i18n::TEST_LOCK.lock();
         crate::i18n::set(crate::i18n::Lang::En);
         let d = |y, m, j| chrono::NaiveDate::from_ymd_opt(y, m, j).unwrap();
         assert_eq!(doy_week_label(d(2026, 12, 22)), "Day of year: 356 · Week: 52");

@@ -83,6 +83,11 @@ terrestre est au choix celle de l'ordinateur, du JPL, du LANL, du CNES ou UTC, h
 comprise. Le calcul suit la longitude choisie dans les réglages, comme l'horloge,
 et la fenêtre reprend sa couleur de fond.
 
+Au clavier : la fenêtre s'ouvre sur le sol ; Tab et Maj+Tab passent d'un nombre à
+l'autre (sol, heures, minutes…) puis aux autres réglages ; + et − augmentent ou
+diminuent le nombre choisi, avec retenue (59 min + 1 passe à l'heure suivante).
+On peut aussi taper « 12:34:56 » d'une traite ou coller une date ou une heure.
+
 ### Lancement à l'ouverture de session
 
 L'option « Lancer à l'ouverture de session » des réglages inscrit l'horloge au
