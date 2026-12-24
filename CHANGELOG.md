@@ -3,6 +3,27 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 numéros de version selon le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.2.0] « Chambeyron » — 2026-12-24
+
+### Ajouté
+
+- « Convertir une heure… » : conversion dans les deux sens entre l'heure LMST d'un
+  rover et l'heure sur Terre (ordinateur, JPL, LANL, CNES ou UTC). La touche X
+  l'ouvre depuis l'horloge ; Tab passe d'un nombre à l'autre, + et − le modifient.
+- Touche H pour l'aide, et double-clic sur l'horloge pour la cacher.
+- Version Linux (PC 64 bits) : un seul fichier à lancer, sans rien installer, sur
+  les distributions à glibc 2.28 ou plus récente.
+- Linux : commande `mars-clock --toggle` pour afficher ou cacher l'horloge, à
+  associer à une touche dans les réglages du bureau (utile sous Wayland).
+
+### Modifié
+
+- + et − ne changent que la taille de l'horloge ; les autres fenêtres gardent la leur.
+- Menu : Langue se trouve juste avant Réglages.
+- « À propos » : le copyright (LJR) mène au dépôt GitHub.
+- macOS : les drapeaux du menu Langue restent affichés avec une application compilée
+  pour macOS 27.
+
 ## [1.1.0] « Chambeyron » — 2026-12-22
 
 ### Ajouté
@@ -59,6 +80,7 @@ Première version publiée.
 - Lancement à l'ouverture de session (option).
 - Vérification des nouvelles versions sur GitHub.
 
+[1.2.0]: https://github.com/loll31/mars-clock/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/loll31/mars-clock/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/loll31/mars-clock/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/loll31/mars-clock/releases/tag/v1.0.0

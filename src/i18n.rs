@@ -61,6 +61,10 @@ impl Lang {
 
 static CURRENT: AtomicU8 = AtomicU8::new(0);
 
+/// Tenu par les tests qui changent la langue, commune à tous.
+#[cfg(test)]
+pub static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn set(lang: Lang) {
     CURRENT.store(lang as u8, Ordering::Relaxed);
 }
@@ -101,11 +105,21 @@ pub struct Texts {
     pub about: &'static str,
     /// Entrée du menu ; sans « … », titre de la fenêtre.
     pub settings: &'static str,
+    /// Entrée du menu et titre de la fenêtre de conversion.
+    pub convert: &'static str,
+    pub convert_mars: &'static str,
+    pub convert_computer: &'static str,
+    pub convert_now: &'static str,
+    pub convert_invalid: &'static str,
+    pub convert_hint: &'static str,
     pub shortcut: &'static str,
     pub shortcut_change: &'static str,
     pub shortcut_default: &'static str,
     pub shortcut_press: &'static str,
     pub shortcut_hint: &'static str,
+    /// Raccourci global sous Wayland (Linux).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub shortcut_wayland: &'static str,
     /// `{k}` = combinaison refusée par le système.
     pub shortcut_taken: &'static str,
     pub background: &'static str,
@@ -163,11 +177,18 @@ static FR: Texts = Texts {
     help: "Aide…",
     about: "À propos…",
     settings: "Réglages…",
+    convert: "Convertir une heure…",
+    convert_mars: "Heure du rover",
+    convert_computer: "Cet ordinateur",
+    convert_now: "Maintenant",
+    convert_invalid: "Date ou heure non valable. Formats : AAAA-MM-JJ et HH:MM:SS.",
+    convert_hint: "Modifiez un côté : l'autre est calculé, à la seconde près.\nTab : nombre suivant · + et − : augmenter ou diminuer.",
     shortcut: "Afficher / cacher l'horloge :",
     shortcut_change: "Modifier",
     shortcut_default: "Par défaut",
     shortcut_press: "Tapez la combinaison… (Échap : annuler)",
     shortcut_hint: "Lettre, chiffre ou F1 à F12, avec au moins deux touches de modification. Si le raccourci reste sans effet, une autre application l'utilise : choisissez-en un autre.",
+    shortcut_wayland: "Sous Wayland, ce raccourci peut rester sans effet : dans les réglages clavier du bureau, associez plutôt une touche à la commande mars-clock --toggle.",
     shortcut_taken: "{k} est déjà utilisé par une autre application.",
     background: "Couleur du fond :",
     background_choose: "Palette…",
@@ -191,10 +212,12 @@ Page préc. / Page suiv.   heure affichée : rover, JPL, LANL, Toulouse
 C / P   Curiosity / Perseverance
 J / L / T   JPL (Pasadena) / LANL (Los Alamos) / CNES (Toulouse)
 U   temps universel coordonné (UTC)
+X   convertir une heure du rover en heure sur Terre, et inversement
+H   cette aide
 ← ↑ → ↓   déplacer l'horloge sans sortir de l'écran (Maj : pas fin)
 Ctrl + flèche   envoyer l'horloge sur l'écran voisin dans cette direction
 + / −   agrandir / réduire (60 % à 300 %)
-Échap   cacher l'horloge
+Échap ou double-clic   cacher l'horloge
 {hotkey}   afficher ou cacher l'horloge (fonctionne partout, modifiable dans les réglages)
 
 SOURIS
@@ -245,11 +268,18 @@ static EN: Texts = Texts {
     help: "Help…",
     about: "About…",
     settings: "Settings…",
+    convert: "Convert a time…",
+    convert_mars: "Rover time",
+    convert_computer: "This computer",
+    convert_now: "Now",
+    convert_invalid: "Invalid date or time. Formats: YYYY-MM-DD and HH:MM:SS.",
+    convert_hint: "Edit either side: the other is calculated, to the nearest second.\nTab: next number · + and −: increase or decrease.",
     shortcut: "Show / hide the clock:",
     shortcut_change: "Change",
     shortcut_default: "Default",
     shortcut_press: "Press the keys… (Esc: cancel)",
     shortcut_hint: "Letter, digit or F1 to F12, with at least two modifier keys. If the shortcut has no effect, another application is using it: choose a different one.",
+    shortcut_wayland: "On Wayland this shortcut may have no effect: in the desktop's keyboard settings, bind a key to the command mars-clock --toggle instead.",
     shortcut_taken: "{k} is already used by another application.",
     background: "Background colour:",
     background_choose: "Palette…",
@@ -273,10 +303,12 @@ Page Up / Page Down   displayed time: rover, JPL, LANL, Toulouse
 C / P   Curiosity / Perseverance
 J / L / T   JPL (Pasadena) / LANL (Los Alamos) / CNES (Toulouse)
 U   Coordinated Universal Time (UTC)
+X   convert a rover time to a time on Earth, and back
+H   this help
 ← ↑ → ↓   move the clock without leaving the screen (Shift: fine steps)
 Ctrl + arrow   send the clock to the neighbouring screen in that direction
 + / −   enlarge / shrink (60 % to 300 %)
-Esc   hide the clock
+Esc or double-click   hide the clock
 {hotkey}   show or hide the clock (works anywhere, can be changed in the settings)
 
 MOUSE
@@ -327,11 +359,18 @@ static DE: Texts = Texts {
     help: "Hilfe…",
     about: "Über…",
     settings: "Einstellungen…",
+    convert: "Uhrzeit umrechnen…",
+    convert_mars: "Uhrzeit des Rovers",
+    convert_computer: "Dieser Computer",
+    convert_now: "Jetzt",
+    convert_invalid: "Ungültiges Datum oder ungültige Uhrzeit. Formate: JJJJ-MM-TT und HH:MM:SS.",
+    convert_hint: "Eine Seite ändern: Die andere wird sekundengenau berechnet.\nTab: nächste Zahl · + und −: erhöhen oder verringern.",
     shortcut: "Uhr ein- / ausblenden:",
     shortcut_change: "Ändern",
     shortcut_default: "Standard",
     shortcut_press: "Tasten drücken… (Esc: abbrechen)",
     shortcut_hint: "Buchstabe, Ziffer oder F1 bis F12 mit mindestens zwei Zusatztasten. Bleibt das Tastenkürzel wirkungslos, wird es von einer anderen Anwendung verwendet: Bitte ein anderes wählen.",
+    shortcut_wayland: "Unter Wayland bleibt dieses Kürzel eventuell wirkungslos: Weisen Sie in den Tastatureinstellungen des Desktops dem Befehl mars-clock --toggle eine Taste zu.",
     shortcut_taken: "{k} wird bereits von einer anderen Anwendung verwendet.",
     background: "Hintergrundfarbe:",
     background_choose: "Palette…",
@@ -355,10 +394,12 @@ Bild↑ / Bild↓   angezeigte Uhrzeit: Rover, JPL, LANL, Toulouse
 C / P   Curiosity / Perseverance
 J / L / T   JPL (Pasadena) / LANL (Los Alamos) / CNES (Toulouse)
 U   Koordinierte Weltzeit (UTC)
+X   Roverzeit in Erdzeit umrechnen und umgekehrt
+H   diese Hilfe
 ← ↑ → ↓   Uhr verschieben, ohne den Bildschirm zu verlassen (Umschalt: feine Schritte)
 Strg + Pfeil   Uhr auf den benachbarten Bildschirm in dieser Richtung verschieben
 + / −   vergrößern / verkleinern (60 % bis 300 %)
-Esc   Uhr ausblenden
+Esc oder Doppelklick   Uhr ausblenden
 {hotkey}   Uhr ein- oder ausblenden (funktioniert überall, in den Einstellungen änderbar)
 
 MAUS
@@ -409,11 +450,18 @@ static ES: Texts = Texts {
     help: "Ayuda…",
     about: "Acerca de…",
     settings: "Ajustes…",
+    convert: "Convertir una hora…",
+    convert_mars: "Hora del rover",
+    convert_computer: "Este ordenador",
+    convert_now: "Ahora",
+    convert_invalid: "Fecha u hora no válida. Formatos: AAAA-MM-DD y HH:MM:SS.",
+    convert_hint: "Modifique un lado: el otro se calcula, con precisión de un segundo.\nTab: número siguiente · + y −: aumentar o disminuir.",
     shortcut: "Mostrar / ocultar el reloj:",
     shortcut_change: "Cambiar",
     shortcut_default: "Predeterminado",
     shortcut_press: "Pulse la combinación… (Esc: cancelar)",
     shortcut_hint: "Letra, cifra o F1 a F12, con al menos dos teclas modificadoras. Si el atajo no tiene efecto, otra aplicación lo utiliza: elija otro.",
+    shortcut_wayland: "En Wayland este atajo puede no tener efecto: en los ajustes de teclado del escritorio, asigne una tecla al comando mars-clock --toggle.",
     shortcut_taken: "Otra aplicación ya utiliza {k}.",
     background: "Color de fondo:",
     background_choose: "Paleta…",
@@ -437,10 +485,12 @@ Re Pág / Av Pág   hora mostrada: rover, JPL, LANL, Toulouse
 C / P   Curiosity / Perseverance
 J / L / T   JPL (Pasadena) / LANL (Los Alamos) / CNES (Toulouse)
 U   tiempo universal coordinado (UTC)
+X   convertir una hora del rover en hora terrestre, y viceversa
+H   esta ayuda
 ← ↑ → ↓   mover el reloj sin salir de la pantalla (Mayús: pasos finos)
 Ctrl + flecha   enviar el reloj a la pantalla vecina en esa dirección
 + / −   agrandar / reducir (del 60 % al 300 %)
-Esc   ocultar el reloj
+Esc o doble clic   ocultar el reloj
 {hotkey}   mostrar u ocultar el reloj (funciona en todas partes, se puede cambiar en los ajustes)
 
 RATÓN
@@ -491,11 +541,18 @@ static IT: Texts = Texts {
     help: "Guida…",
     about: "Informazioni…",
     settings: "Impostazioni…",
+    convert: "Converti un'ora…",
+    convert_mars: "Ora del rover",
+    convert_computer: "Questo computer",
+    convert_now: "Adesso",
+    convert_invalid: "Data o ora non valida. Formati: AAAA-MM-GG e HH:MM:SS.",
+    convert_hint: "Modificare un lato: l'altro viene calcolato, al secondo.\nTab: numero successivo · + e −: aumentare o diminuire.",
     shortcut: "Mostra / nascondi l'orologio:",
     shortcut_change: "Modifica",
     shortcut_default: "Ripristina",
     shortcut_press: "Premere la combinazione… (Esc: annulla)",
     shortcut_hint: "Lettera, cifra o F1–F12, con almeno due tasti modificatori. Se la scorciatoia non ha effetto, è usata da un'altra applicazione: sceglierne una diversa.",
+    shortcut_wayland: "Con Wayland questa scorciatoia può non avere effetto: nelle impostazioni della tastiera del desktop, associare un tasto al comando mars-clock --toggle.",
     shortcut_taken: "{k} è già usata da un'altra applicazione.",
     background: "Colore di sfondo:",
     background_choose: "Tavolozza…",
@@ -519,10 +576,12 @@ Pag↑ / Pag↓   ora visualizzata: rover, JPL, LANL, Toulouse
 C / P   Curiosity / Perseverance
 J / L / T   JPL (Pasadena) / LANL (Los Alamos) / CNES (Toulouse)
 U   tempo coordinato universale (UTC)
+X   convertire un'ora del rover in ora terrestre, e viceversa
+H   questa guida
 ← ↑ → ↓   spostare l'orologio senza uscire dallo schermo (Maiusc: passi fini)
 Ctrl + freccia   spostare l'orologio sullo schermo vicino in quella direzione
 + / −   ingrandire / ridurre (dal 60 % al 300 %)
-Esc   nascondere l'orologio
+Esc o doppio clic   nascondere l'orologio
 {hotkey}   mostrare o nascondere l'orologio (funziona ovunque, modificabile nelle impostazioni)
 
 MOUSE
@@ -573,11 +632,18 @@ static RU: Texts = Texts {
     help: "Справка…",
     about: "О программе…",
     settings: "Настройки…",
+    convert: "Перевести время…",
+    convert_mars: "Время марсохода",
+    convert_computer: "Этот компьютер",
+    convert_now: "Сейчас",
+    convert_invalid: "Неверная дата или время. Форматы: ГГГГ-ММ-ДД и ЧЧ:ММ:СС.",
+    convert_hint: "Измените одну сторону: другая вычисляется с точностью до секунды.\nTab: следующее число · + и −: увеличить или уменьшить.",
     shortcut: "Показать / скрыть часы:",
     shortcut_change: "Изменить",
     shortcut_default: "По умолчанию",
     shortcut_press: "Нажмите сочетание… (Esc: отмена)",
     shortcut_hint: "Буква, цифра или F1–F12 и не менее двух клавиш-модификаторов. Если сочетание не действует, его использует другое приложение: выберите другое.",
+    shortcut_wayland: "В Wayland это сочетание может не действовать: в настройках клавиатуры рабочего стола назначьте клавишу команде mars-clock --toggle.",
     shortcut_taken: "Сочетание {k} уже занято другим приложением.",
     background: "Цвет фона:",
     background_choose: "Палитра…",
@@ -601,10 +667,12 @@ PgUp / PgDn   показываемое время: марсоход, JPL, LANL, 
 C / P   Curiosity / Perseverance
 J / L / T   JPL (Pasadena) / LANL (Los Alamos) / CNES (Toulouse)
 U   всемирное координированное время (UTC)
+X   перевести время марсохода в земное и обратно
+H   эта справка
 ← ↑ → ↓   переместить часы, не выходя за край экрана (Shift: мелкий шаг)
 Ctrl + стрелка   перенести часы на соседний экран в этом направлении
 + / −   увеличить / уменьшить (от 60 % до 300 %)
-Esc   скрыть часы
+Esc или двойной щелчок   скрыть часы
 {hotkey}   показать или скрыть часы (работает везде, можно изменить в настройках)
 
 МЫШЬ

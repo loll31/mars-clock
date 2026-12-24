@@ -1,10 +1,10 @@
-# Compile Windows et macOS.
+# Compile Windows, macOS et Linux.
 #
 # - Étiquette vX.Y.Z poussée : l'exe Windows est joint à la release (créée si
 #   besoin). L'app macOS n'est PAS publiée : elle reste un artefact de cette
 #   exécution, à télécharger et tester, puis à publier avec le workflow
-#   « Publier la version Mac ».
-# - Lancement manuel : compile les deux, sans rien publier.
+#   « Publier la version Mac ». L'archive Linux reste aussi un artefact.
+# - Lancement manuel : compile les trois, sans rien publier.
 # - Lancement manuel avec une étiquette : recompile l'exe Windows d'une release
 #   existante à partir du code de cette étiquette, et remplace celui en ligne.
 #
@@ -96,6 +96,44 @@ jobs:
             printf '\n%s\n' "**Provenance** : les binaires de cette release sont compilés par la chaîne de build de GitHub (GitHub Actions) à partir du code de l'étiquette $TAG, et non déposés de l'extérieur. Vérification : \`gh attestation verify <fichier> --repo $GH_REPO\`" >> notes.md
             gh release edit "$TAG" --notes-file notes.md
           fi
+
+  linux:
+    if: ${{ !inputs.tag }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Version
+        run: echo "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_ENV"
+
+      # Compilé avec une glibc ancienne (2.28) pour fonctionner sur le plus de
+      # distributions possible.
+      - name: Tests et compilation
+        run: |
+          rustup show active-toolchain || rustup default stable
+          docker run --rm -v "$PWD:/src" -w /src \
+            -v "$(rustc --print sysroot):/rust:ro" -e CARGO_TERM_COLOR \
+            quay.io/pypa/manylinux_2_28_x86_64 sh -euc '
+              export PATH=/rust/bin:$PATH
+              cargo test --release --locked --target x86_64-unknown-linux-gnu
+              cargo build --release --locked --target x86_64-unknown-linux-gnu'
+
+      - name: Archive
+        run: bash packaging/linux/archive.sh target/x86_64-unknown-linux-gnu/release/mars-clock
+
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*.tar.gz
+
+      # Artefact seulement : à essayer avant de le joindre à une release.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mars-clock-${{ env.VERSION }}-linux-x86_64
+          path: dist/*.tar.gz
 
   macos:
     if: ${{ !inputs.tag }}

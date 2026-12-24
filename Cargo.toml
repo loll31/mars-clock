@@ -1,6 +1,6 @@
 [package]
 name = "mars-clock"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 description = "Widget bureau : horloge LMST des rovers martiens Curiosity et Perseverance"
 license = "MIT"
@@ -11,14 +11,28 @@ chrono = "0.4"
 serde = { version = "1", features = ["derive"] }
 global-hotkey = "0.11.0"
 raw-window-handle = "0.6"
-tray-icon = "0.28.0"
-rfd = "0.18.0"
+tray-icon = { version = "0.28.0", default-features = false }
 sys-locale = "0.3.2"
 chrono-tz = "0.10.4"
 auto-launch = "0.6.1"
 serde_json = "1.0.157"
-ureq = { version = "3.6.0", default-features = false, features = ["native-tls", "json"] }
+ureq = { version = "3.6.0", default-features = false, features = ["json"] }
 zune-jpeg = "0.5.17"
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+rfd = "0.18.0"
+ureq = { version = "3.6.0", default-features = false, features = ["native-tls"] }
+
+# Linux : ni GTK ni OpenSSL, pour un exécutable qui ne dépend que de la glibc.
+[target.'cfg(target_os = "linux")'.dependencies]
+tray-icon = { version = "0.28.0", default-features = false, features = ["ksni"] }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+winit = { version = "0.30", default-features = false, features = ["x11"] }
+x11rb = { version = "0.13", features = ["randr"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
 
 [profile.release]
 opt-level = 3

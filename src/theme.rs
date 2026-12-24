@@ -1,11 +1,13 @@
 //! Couleurs de l'horloge, déduites de la couleur de fond choisie.
 
-use eframe::egui::Color32;
+use eframe::egui::{Color32, Stroke, Visuals};
 
 pub const ACCENT: Color32 = Color32::from_rgb(232, 125, 62); // orange martien
 pub const DIM: Color32 = Color32::from_rgb(154, 134, 125);
 
 pub const DEFAULT_BACKGROUND: [u8; 3] = [24, 17, 14];
+
+const ERROR_LIGHT: Color32 = Color32::from_rgb(255, 120, 110);
 
 /// Fonds proposés dans la palette.
 pub const PRESETS: [[u8; 3]; 16] = [
@@ -35,6 +37,7 @@ pub struct Theme {
     pub faint: Color32,
     pub accent: Color32,
     pub time: Color32,
+    pub error: Color32,
 }
 
 impl Theme {
@@ -49,6 +52,7 @@ impl Theme {
                 faint: Color32::from_rgb(110, 95, 88),
                 accent: ACCENT,
                 time: Color32::from_rgb(245, 230, 220),
+                error: ERROR_LIGHT,
             };
         }
         // Texte clair ou foncé, selon ce qui se lit le mieux sur ce fond.
@@ -71,7 +75,41 @@ impl Theme {
             faint: mix(background, text, 0.7),
             accent,
             time: text,
+            error: [ERROR_LIGHT, Color32::from_rgb(150, 0, 0)]
+                .into_iter()
+                .find(|&c| contrast(c, background) >= 4.0)
+                .unwrap_or(text),
         }
+    }
+
+    /// Champs, boutons et listes d'une fenêtre aux couleurs de l'horloge.
+    pub fn visuals(&self) -> Visuals {
+        let mut v = Visuals::dark();
+        let fill = |t| mix(self.background, self.time, t);
+        v.panel_fill = self.background;
+        v.window_fill = self.background;
+        v.window_stroke = Stroke::new(1.0_f32, self.border);
+        v.extreme_bg_color = fill(0.08);
+        v.error_fg_color = self.error;
+        v.text_cursor.stroke.color = self.accent;
+        // Sélection : fond discret, texte inchangé.
+        v.selection.bg_fill = fill(0.25);
+        v.selection.stroke = Stroke::new(1.0_f32, self.time);
+        let w = &mut v.widgets;
+        for (state, t) in [
+            (&mut w.noninteractive, 0.0),
+            (&mut w.inactive, 0.14),
+            (&mut w.hovered, 0.22),
+            (&mut w.active, 0.3),
+            (&mut w.open, 0.14),
+        ] {
+            state.bg_fill = fill(t);
+            state.weak_bg_fill = fill(t);
+            state.fg_stroke.color = self.time;
+            state.bg_stroke.color = self.border;
+        }
+        w.noninteractive.fg_stroke.color = self.dim;
+        v
     }
 }
 
@@ -112,6 +150,12 @@ mod tests {
                     assert!(contrast(t.time, t.background) >= 4.0, "{r},{g},{b}");
                     assert!(contrast(t.accent, t.background) >= 3.0, "{r},{g},{b}");
                     assert!(contrast(t.faint, t.background) >= 2.0, "{r},{g},{b}");
+                    assert!(contrast(t.error, t.background) >= 4.0, "{r},{g},{b}");
+                    // Champs, boutons et sélection des fenêtres.
+                    let v = t.visuals();
+                    for fill in [v.extreme_bg_color, v.widgets.inactive.bg_fill, v.selection.bg_fill] {
+                        assert!(contrast(t.time, fill) >= 2.5, "{r},{g},{b}");
+                    }
                 }
             }
         }
