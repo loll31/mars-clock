@@ -10,7 +10,7 @@ use crate::{autostart, sound, update, window, MarsClockApp, RoverId};
 use eframe::egui::color_picker::{color_picker_color32, Alpha};
 use eframe::egui::{self, Key, RichText, ViewportCommand};
 
-const SIZE: [f32; 2] = [460.0, 650.0];
+const SIZE: [f32; 2] = [460.0, 700.0];
 const PALETTE_SIZE: [f32; 2] = [300.0, 445.0];
 
 pub struct State {
@@ -343,7 +343,7 @@ fn contents(ui: &mut egui::Ui, st: &State, view: &View<'_>, act: &mut Actions) {
     }
 }
 
-/// Rover qui passe dans le fond de l'horloge, et alarme.
+/// Rover qui passe dans le fond de l'horloge, et alarmes.
 fn animation(ui: &mut egui::Ui, now: rover::Settings, act: &mut Actions) {
     let tx = tr();
     let mut new = now;
@@ -394,6 +394,16 @@ fn animation(ui: &mut egui::Ui, now: rover::Settings, act: &mut Actions) {
         });
         laser_sound(ui, &mut alarm.volume);
     });
+    ui.add_space(4.0);
+    let hourly = &mut new.hourly;
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut hourly.on, tx.hourly);
+        ui.add_enabled_ui(hourly.on, |ui| {
+            ui.radio_value(&mut hourly.base, Base::Lmst, "LMST");
+            ui.radio_value(&mut hourly.base, Base::Utc, "UTC");
+        });
+    });
+    ui.add_enabled_ui(hourly.on, |ui| laser_sound(ui, &mut hourly.volume));
     if new != now {
         act.animation = Some(new);
     }

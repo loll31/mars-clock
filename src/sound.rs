@@ -35,8 +35,9 @@ pub fn laser(shots: usize, volume: u32) {
     system::play(shots, volume);
 }
 
-/// Réveille la sortie audio un peu avant `laser`. macOS met environ 0,2 s à la
-/// démarrer : le son, déjà lancé en silence, n'aura plus qu'à être rembobiné.
+/// Réveille la sortie audio quelques secondes avant `laser`. macOS met de 0,1 à 2 s
+/// à la démarrer : le son, déjà lancé en silence et en boucle, n'aura plus qu'à être
+/// rembobiné.
 pub fn prepare(_shots: usize) {
     #[cfg(target_os = "macos")]
     system::play(_shots, 0);
@@ -99,6 +100,7 @@ mod system {
             // Demande restée en attente : reprend là où le son devrait en être.
             let late = since.elapsed().as_secs_f64();
             let _: () = msg_send![&**sound, setCurrentTime: if late > 0.05 { late } else { 0.0 }];
+            let _: () = msg_send![&**sound, setLoops: volume == 0];
             let _: () = msg_send![&**sound, setVolume: super::gain(volume)];
             // Sans effet si le son est déjà lancé.
             let _: bool = msg_send![&**sound, play];

@@ -13,8 +13,10 @@ numéros de version selon le [versionnage sémantique](https://semver.org/lang/f
 - Alarme : le rover tire chaque jour à l'heure choisie, en LMST ou en UTC, pendant 1 à
   60 secondes. Un clic sur l'horloge l'arrête. L'horloge cachée réapparaît pour
   l'occasion.
+- Alarme horaire de 3 secondes, en LMST ou en UTC. Les alarmes sont prioritaires sur
+  les autres passages.
 - Bruit du laser de SuperCam enregistré sur Mars (NASA/JPL-Caltech/LANL/CNES/CNRS/
-  ISAE-Supaero), avec un niveau pour les passages et un pour l'alarme.
+  ISAE-Supaero), avec un niveau pour les passages et pour chaque alarme.
 
 ### Corrigé
 

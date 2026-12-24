@@ -92,10 +92,16 @@ connexion, les dernières valeurs connues sont conservées.
   clic sur l'horloge l'arrête et le rover repart. Si l'horloge est cachée, elle
   réapparaît une dizaine de secondes avant. L'application doit être lancée et
   l'ordinateur éveillé.
+- **Alarme horaire** : un tir de 3 secondes au début de chaque heure, LMST ou UTC. Si
+  l'horloge est cachée, elle réapparaît puis se recache.
 - **Son du laser** : un niveau pour les passages (0 au départ, donc muet) et un pour
-  l'alarme. C'est l'enregistrement fait sur Mars par le microphone de SuperCam le
+  chaque alarme. C'est l'enregistrement fait sur Mars par le microphone de SuperCam le
   2 mars 2021. Sous Linux, il faut `pw-play`, `paplay` ou `aplay`, présents sur la
   plupart des bureaux.
+
+Les alarmes sont prioritaires : un passage qui empiéterait sur l'une d'elles n'a pas
+lieu, et l'horloge reste vide au moins une seconde avant l'arrivée du rover. De même,
+l'alarme du jour remplace l'alarme horaire si elles se gênent.
 
 Dans les champs, les touches + et − changent le nombre d'une unité.
 

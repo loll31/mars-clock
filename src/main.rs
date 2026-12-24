@@ -316,9 +316,9 @@ impl MarsClockApp {
         let ctx = cc.egui_ctx.clone();
         update::spawn_periodic(move || ctx.request_repaint());
         let ctx = cc.egui_ctx.clone();
-        rover::watch(move || {
+        rover::watch(move |hourly| {
             if !window::is_wanted() {
-                window::show_quietly(&ctx);
+                window::show_quietly(&ctx, hourly);
             }
         });
         app.commands = Some(rx);
@@ -668,6 +668,8 @@ mod window {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     static VISIBLE: AtomicBool = AtomicBool::new(true);
+    /// Affichée le temps d'une alarme horaire seulement.
+    static BRIEF: AtomicBool = AtomicBool::new(false);
     #[cfg(windows)]
     static HWND: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
     /// Vue native de l'horloge (adresse d'une NSView).
@@ -709,8 +711,10 @@ mod window {
         ctx.request_repaint();
     }
 
-    /// Affiche l'horloge pour l'alarme, sans prendre le clavier.
-    pub fn show_quietly(ctx: &egui::Context) {
+    /// Affiche l'horloge pour une alarme, sans prendre le clavier ; `brief` : elle
+    /// se recachera ensuite.
+    pub fn show_quietly(ctx: &egui::Context, brief: bool) {
+        BRIEF.store(brief, Ordering::Relaxed);
         VISIBLE.store(true, Ordering::Relaxed);
         #[cfg(windows)]
         if let Some(&h) = HWND.get() {
@@ -720,7 +724,13 @@ mod window {
         ctx.request_repaint();
     }
 
+    /// L'horloge doit-elle se recacher ? Oublié ensuite.
+    pub fn take_brief() -> bool {
+        BRIEF.swap(false, Ordering::Relaxed)
+    }
+
     pub fn hide(ctx: &egui::Context) {
+        BRIEF.store(false, Ordering::Relaxed);
         VISIBLE.store(false, Ordering::Relaxed);
         super::sound::stop();
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
@@ -1686,12 +1696,20 @@ impl eframe::App for MarsClockApp {
         let offset = chrono::Local::now().offset().local_minus_utc();
         let local = (unix + f64::from(offset)).rem_euclid(86400.0);
         let clocks = rover::Clocks { unix, local, lmst: mt.lmst_hours * 3600.0 };
-        rover::schedule(&self.animation, &clocks);
+        rover::remember(&self.animation, &clocks);
         let (pass, cue) = self.passes.at(&self.animation, &clocks, self.view == View::Rover);
         match cue {
             Some(rover::Cue::Prepare { shots }) => sound::prepare(shots),
             Some(rover::Cue::Fire { shots, volume }) => sound::laser(shots, volume),
-            Some(rover::Cue::Stop) => sound::stop(),
+            Some(rover::Cue::Stop) => {
+                sound::stop();
+                // Affichée pour l'alarme horaire, l'horloge se recache, sauf si une
+                // autre fenêtre a été ouverte entre-temps.
+                let busy = self.settings.is_some() || self.convert.is_some() || self.about.is_some();
+                if window::take_brief() && !busy {
+                    window::hide(ctx);
+                }
+            }
             None => {}
         }
 
