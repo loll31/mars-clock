@@ -1,9 +1,9 @@
 //! Petit rover qui traverse de temps en temps le fond de l'horloge, derrière les
 //! textes : il arrive, s'arrête, tire au laser (ChemCam ou SuperCam), puis repart.
 //!
-//! Au hasard, il analyse une roche. À intervalle régulier, il brûle les chiffres
-//! qui changent : le « 59 » disparaît sous le tir juste avant « 00 ». L'alarme
-//! fait de même une fois par jour, à l'heure choisie.
+//! Il brûle les chiffres qui changent : le « 59 » disparaît sous le tir juste avant
+//! « 00 ». Si aucun ne change à cet instant, il analyse une roche. L'alarme fait de
+//! même une fois par jour, à l'heure choisie, puis continue sur la roche.
 //!
 //! Tous les temps sont comptés, en secondes terrestres, à partir de cet instant.
 //! Les distances sont en points, à zoom 1 ; x part du bord gauche de l'horloge,
@@ -17,7 +17,8 @@ use std::time::Duration;
 
 /// Attente avant le premier passage au hasard, puis entre deux (bornes).
 const FIRST: f64 = 8.0;
-const WAIT: std::ops::Range<u64> = 180..420;
+/// Le tir attend ensuite la prochaine minute LMST.
+const WAIT: std::ops::Range<u64> = 180..360;
 /// Temps entre deux images pendant un passage.
 pub const FRAME: Duration = Duration::from_millis(33);
 
@@ -27,17 +28,19 @@ const SPEED: f32 = 22.0;
 const START: f32 = -45.0;
 const STOP: f32 = 215.0;
 const END: f32 = 390.0;
-/// Durée de l'arrêt avant le tir, et autant après.
+/// Durée de l'arrêt avant le tir, et autant après (davantage pour l'alarme).
 const HALT: f32 = 2.5;
 /// Durée d'un passage avant et après le tir.
 const LEAD: f32 = HALT + (STOP - START) / SPEED;
-const TAIL: f32 = HALT + (END - STOP) / SPEED;
+const TAIL: f32 = HALT + LEAVE;
+/// Temps pour sortir de l'horloge.
+const LEAVE: f32 = (END - STOP) / SPEED;
 
 /// Cadence des tirs : trois par seconde, comme SuperCam dans l'enregistrement.
 const SHOT: f32 = 1.0 / 3.0;
-/// Tirs sur la roche, puis sur les chiffres ; les deux commencent à `-BURN`.
-const SHOTS: usize = 6;
-const DIGIT_SHOTS: usize = 3;
+/// Fin du tir sur la roche ; tous les tirs commencent à `-BURN`, et ceux sur les
+/// chiffres finissent quand ils changent.
+const ROCK_END: f32 = 1.0;
 /// Avance pour réveiller la sortie audio : rover arrêté, et son pas encore fini.
 const WARM_UP: f32 = 0.8;
 const ROCK: f32 = STOP + 62.0;
@@ -92,16 +95,28 @@ pub struct Alarm {
     pub minute: u32,
     /// LMST ou UTC.
     pub base: Base,
-    pub sound: bool,
+    /// Durée du tir en secondes, de 1 à 60.
+    pub seconds: u32,
+    /// Niveau du bruit, de 0 (muet) à 100.
+    pub volume: u32,
 }
 
 impl Default for Alarm {
     fn default() -> Self {
-        Self { on: false, hour: 12, minute: 0, base: Base::Lmst, sound: true }
+        Self { on: false, hour: 12, minute: 0, base: Base::Lmst, seconds: 15, volume: 100 }
     }
 }
 
 impl Alarm {
+    /// Fin du tir et départ du rover, par rapport au changement de minute.
+    fn until(&self) -> f32 {
+        self.seconds.clamp(1, 60) as f32 - BURN
+    }
+
+    fn hold(&self) -> f32 {
+        HALT.max(self.until() + 1.0)
+    }
+
     /// Temps par rapport au tir le plus proche, négatif avant.
     fn time(&self, now: &Clocks) -> Option<f64> {
         let (secs, rate) = now.of(self.base);
@@ -115,20 +130,20 @@ impl Alarm {
 #[serde(default)]
 pub struct Settings {
     pub on: bool,
-    /// Passages au hasard, sinon toutes les `minutes`.
+    /// Passages au hasard, calés sur une minute LMST ; sinon toutes les `minutes`.
     pub random: bool,
     /// De 1 à 60, comptées depuis minuit dans l'heure `base`.
     pub minutes: u32,
     pub base: Base,
-    /// Bruit du laser pendant ces passages.
-    pub sound: bool,
+    /// Niveau du bruit pendant ces passages, de 0 (muet) à 100.
+    pub volume: u32,
     /// Indépendante des passages.
     pub alarm: Alarm,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { on: true, random: true, minutes: 5, base: Base::Lmst, sound: false, alarm: Alarm::default() }
+        Self { on: true, random: true, minutes: 10, base: Base::Local, volume: 0, alarm: Alarm::default() }
     }
 }
 
@@ -153,22 +168,57 @@ fn target(base: Base, lmst_shown: bool) -> Target {
     }
 }
 
-/// Bruit à lancer, avec son nombre de tirs.
+/// Bruit à lancer.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Cue {
     /// Bientôt : réveille la sortie audio, en silence.
-    Prepare(usize),
-    Fire(usize),
+    Prepare { shots: usize },
+    Fire { shots: usize, volume: u32 },
+    /// Le passage a disparu (réglages, vue) : plus rien à entendre.
+    Stop,
 }
 
 /// Passage en cours.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Pass {
-    /// Temps par rapport au tir, négatif avant.
-    pub t: f32,
-    pub target: Target,
-    /// Bruit à lancer à cette image.
-    pub cue: Option<Cue>,
+    /// Temps par rapport au changement de minute, négatif avant.
+    t: f32,
+    target: Target,
+    /// Fin du tir.
+    until: f32,
+    /// Départ du rover.
+    hold: f32,
+    /// Une roche est posée au sol.
+    rock: bool,
+}
+
+impl Pass {
+    fn regular(t: f32, target: Target) -> Self {
+        let rock = target == Target::Rock;
+        Self { t, target, until: if rock { ROCK_END } else { 0.0 }, hold: HALT, rock }
+    }
+
+    /// `cut` : instant où l'alarme a été arrêtée ; le rover repart aussitôt.
+    fn alarm(t: f32, target: Target, alarm: &Alarm, cut: Option<f32>) -> Self {
+        let rock = target == Target::Rock || alarm.until() > 0.0;
+        let cut = cut.unwrap_or(f32::INFINITY);
+        Self { t, target, until: alarm.until().min(cut), hold: alarm.hold().min(cut.max(-HALT)), rock }
+    }
+
+    fn end(&self) -> f32 {
+        self.hold + LEAVE
+    }
+
+    /// Nombre de tirs qui restent : tous, sauf si l'application a pris du retard.
+    fn shots(&self) -> usize {
+        ((self.until - self.t.max(-BURN)) / SHOT).round().max(0.0) as usize
+    }
+
+    /// Passage pendant lequel les chiffres `target` brûlent ou refroidissent.
+    pub fn burning(self, target: Target) -> Option<f32> {
+        let lit = self.t < self.until || self.until >= 0.0;
+        (self.target == target && lit).then_some(self.t)
+    }
 }
 
 /// Suivi des passages.
@@ -178,38 +228,63 @@ pub struct Passes {
     next: Option<f64>,
     /// Temps du passage à l'image précédente.
     last: Option<f32>,
+    /// Le passage en cours est celui de l'alarme.
+    ringing: bool,
+    /// Instant où l'alarme en cours a été arrêtée.
+    cut: Option<f32>,
 }
 
 impl Passes {
-    /// Passage en cours ; `lmst_shown` : l'horloge affiche l'heure du rover.
-    pub fn at(&mut self, settings: &Settings, now: &Clocks, lmst_shown: bool) -> Option<Pass> {
-        let alarm = settings.alarm.time(now);
-        // Un seul rover à la fois : l'alarme remplace les passages qui la gêneraient.
-        let gap = |t: f32| alarm.map_or(f64::INFINITY, |a| (a - f64::from(t)).abs());
+    /// Passage en cours et bruit à lancer ; `lmst_shown` : l'horloge affiche
+    /// l'heure du rover.
+    pub fn at(&mut self, settings: &Settings, now: &Clocks, lmst_shown: bool) -> (Option<Pass>, Option<Cue>) {
+        let alarm = &settings.alarm;
+        let rings = alarm.time(now);
+        // Un seul rover à la fois : l'alarme remplace les passages qui la gêneraient,
+        // même si elle est arrêtée avant la fin. Écart entre les deux tirs :
+        let gap = |t: f32| rings.map(|a| (a - f64::from(t)) as f32);
+        let free = |t: f32| gap(t).is_none_or(|g| g < -(LEAD + TAIL) || g > LEAD + alarm.hold() + LEAVE);
         let regular = self.time(settings, now);
-        let ringing = alarm.map(|a| a as f32).filter(|a| (-LEAD..TAIL).contains(a));
-        let current = if let Some(t) = ringing {
-            // Les deux au même instant : le son de l'un ou de l'autre.
-            let both = settings.sound && regular.is_some_and(|r| gap(r) < 0.5);
-            Some((t, target(settings.alarm.base, lmst_shown), settings.alarm.sound || both))
+
+        let ringing = rings.map(|a| a as f32).filter(|a| (-LEAD..alarm.hold() + LEAVE).contains(a));
+        if ringing.is_none() {
+            self.cut = None;
+        }
+        let ringing = ringing
+            .map(|t| Pass::alarm(t, target(alarm.base, lmst_shown), alarm, self.cut))
+            .filter(|pass| pass.t < pass.end());
+        self.ringing = ringing.is_some();
+        let (pass, volume) = if ringing.is_some() {
+            // Les deux au même instant : le bruit le plus fort.
+            let both = regular.and_then(gap).is_some_and(|g| g.abs() < 0.5);
+            (ringing, if both { alarm.volume.max(settings.volume) } else { alarm.volume })
         } else {
-            let target = if settings.random { Target::Rock } else { target(settings.base, lmst_shown) };
-            regular.filter(|&t| gap(t) > f64::from(LEAD + TAIL)).map(|t| (t, target, settings.sound))
+            let base = if settings.random { Base::Lmst } else { settings.base };
+            let regular = regular.filter(|&t| free(t));
+            (regular.map(|t| Pass::regular(t, target(base, lmst_shown))), settings.volume)
         };
-        let last = std::mem::replace(&mut self.last, current.map(|c| c.0));
-        current.map(|(t, target, sound)| {
-            // Première image après `at` ; trop tard, le son serait décalé.
-            let reached = |at: f32| last.is_some_and(|l| l < at) && (at..at + SHOT).contains(&t);
-            let shots = if target == Target::Rock { SHOTS } else { DIGIT_SHOTS };
-            let cue = if !sound {
-                None
-            } else if reached(-BURN) {
-                Some(Cue::Fire(shots))
-            } else {
-                reached(-BURN - WARM_UP).then_some(Cue::Prepare(shots))
-            };
-            Pass { t, target, cue }
-        })
+
+        let last = std::mem::replace(&mut self.last, pass.map(|p| p.t));
+        let Some(p) = pass else { return (None, last.map(|_| Cue::Stop)) };
+        // Première image après `at`.
+        let reached = |at: f32| last.is_some_and(|l| l < at) && p.t >= at;
+        let cue = if volume == 0 || self.cut.is_some() {
+            None
+        } else if reached(-BURN) && p.shots() > 0 {
+            Some(Cue::Fire { shots: p.shots(), volume })
+        } else {
+            reached(-BURN - WARM_UP).then_some(Cue::Prepare { shots: p.shots() })
+        };
+        (pass, cue)
+    }
+
+    /// Arrête l'alarme en cours : plus de tir, et le rover reprend sa route.
+    /// `false` si aucune alarme n'est en cours.
+    pub fn silence(&mut self) -> bool {
+        if self.ringing && self.cut.is_none() {
+            self.cut = self.last;
+        }
+        self.ringing
     }
 
     /// Temps par rapport au tir du passage en cours, au hasard ou à intervalle
@@ -223,14 +298,23 @@ impl Passes {
         }
         let t = if settings.random {
             let unix = now.unix;
-            let next = *self.next.get_or_insert(unix + FIRST + f64::from(LEAD));
+            // Le prochain changement de minute LMST après `wait` secondes.
+            let after = |wait: f64| {
+                let next = unix + wait + f64::from(LEAD);
+                next + 60.0 * MARS_SECOND + minute_offset(next, now)
+            };
+            let next = *self.next.get_or_insert_with(|| after(FIRST));
             let t = (unix - next) as f32;
             // Passé, ou horloge du système reculée.
-            if t >= TAIL || t < -(WAIT.end as f32) - LEAD {
-                self.next = Some(unix + wait(random()) + f64::from(LEAD));
+            if t >= TAIL || t < -(WAIT.end as f32) - LEAD - 62.0 {
+                self.next = Some(after(wait(random())));
                 return None;
             }
-            t
+            // L'heure LMST change avec le rover et la longitude choisis.
+            let off = minute_offset(next, now);
+            let near = if off < -30.0 * MARS_SECOND { off + 60.0 * MARS_SECOND } else { off };
+            self.next = Some(next + near);
+            (unix - next - near) as f32
         } else {
             let (secs, rate) = now.of(settings.base);
             around_tick(secs, settings.minutes, rate)
@@ -286,6 +370,13 @@ fn around_tick(now: f64, minutes: u32, rate: f64) -> f32 {
     if since < TAIL { since } else { -until }
 }
 
+/// Temps entre l'instant `unix` et le changement de minute LMST qui le précède,
+/// négatif.
+fn minute_offset(unix: f64, now: &Clocks) -> f64 {
+    let lmst = now.lmst + (unix - now.unix) / MARS_SECOND;
+    -lmst.rem_euclid(60.0) * MARS_SECOND
+}
+
 /// Hasard suffisant ici, sans bibliothèque : les microsecondes de l'heure.
 fn random() -> u64 {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
@@ -306,22 +397,24 @@ struct Pose {
     ground: f32,
 }
 
-fn pose(t: f32) -> Pose {
+fn pose(pass: &Pass) -> Pose {
+    let t = pass.t;
     let x = if t < -HALT {
         STOP + (t + HALT) * SPEED
-    } else if t < HALT {
+    } else if t < pass.hold {
         STOP
     } else {
-        STOP + (t - HALT) * SPEED
+        STOP + (t - pass.hold) * SPEED
     };
-    let shot = (t + BURN) / SHOT;
-    let shot = if shot >= 0.0 && shot < SHOTS as f32 {
+    // La roche seule, ou une fois les chiffres brûlés.
+    let from = if pass.target == Target::Rock { -BURN } else { 0.0 };
+    let shot = if t >= from && t < pass.until {
         // Bref éclat au début de chaque tir.
-        (1.0 - shot.fract() * 2.0).max(0.0)
+        (1.0 - ((t + BURN) / SHOT).fract() * 2.0).max(0.0)
     } else {
         0.0
     };
-    let ground = ((t + LEAD).min(TAIL - t) / 1.5).clamp(0.0, 1.0);
+    let ground = ((t + LEAD).min(pass.end() - t) / 1.5).clamp(0.0, 1.0);
     Pose { x, shot, ground }
 }
 
@@ -363,17 +456,18 @@ pub struct Burn {
 }
 
 impl Burn {
-    /// Ajoute `text` à `job`, avec la fin brûlée si `t` et `target` le demandent.
+    /// Ajoute `text` à `job`, avec la fin brûlée si le laser vise `target`.
     pub fn append(
         job: &mut LayoutJob,
         text: &str,
         font: FontId,
         normal: Color32,
-        pass: Option<(f32, Target)>,
+        target: Target,
+        pass: Option<Pass>,
         colors: &Theme,
     ) -> Self {
-        let (n, color) = match pass {
-            Some((t, target)) if (-BURN..COOL).contains(&t) => (burnt(text, target, t), heat(t, normal, colors)),
+        let (n, color) = match pass.and_then(|p| p.burning(target)) {
+            Some(t) if (-BURN..COOL).contains(&t) => (burnt(text, target, t), heat(t, normal, colors)),
             _ => (0, normal),
         };
         let (start, end) = text.split_at(text.len() - n);
@@ -473,9 +567,10 @@ fn lens(stance: &Stance, rover: RoverId) -> (f32, f32) {
 }
 
 /// Tir sur les chiffres placés dans `digits`, par-dessus les textes.
-pub fn draw_burn(pen: &Pen, t: f32, digits: Rect, rover: RoverId, colors: &Theme) {
+pub fn draw_burn(pen: &Pen, pass: &Pass, digits: Rect, rover: RoverId, colors: &Theme) {
     let hot = colors.hot();
-    let from = pen.at(lens(&Stance::new(pose(t).x), rover));
+    let t = pass.t;
+    let from = pen.at(lens(&Stance::new(pose(pass).x), rover));
     // Le faisceau balaie les chiffres et s'éteint à l'instant où ils changent.
     let burn = (1.0 + t / BURN).clamp(0.0, 1.0);
     let hit = Pos2::new(digits.left() + burn * digits.width(), digits.center().y);
@@ -499,8 +594,8 @@ pub fn draw_burn(pen: &Pen, t: f32, digits: Rect, rover: RoverId, colors: &Theme
 }
 
 /// Rover, sol et roche éventuelle, à dessiner avant les textes.
-pub fn draw(pen: &Pen, t: f32, target: Target, rover: RoverId, colors: &Theme) {
-    let pose = &pose(t);
+pub fn draw(pen: &Pen, pass: &Pass, rover: RoverId, colors: &Theme) {
+    let pose = &pose(pass);
     let percy = rover == RoverId::Perseverance;
     // Teintes proches du fond : l'heure reste lisible par-dessus.
     let (body, detail, soil) = (colors.shade(0.13), colors.shade(0.22), colors.shade(0.16 * pose.ground));
@@ -510,7 +605,7 @@ pub fn draw(pen: &Pen, t: f32, target: Target, rover: RoverId, colors: &Theme) {
     let steps = (width / pen.zoom / 6.0).ceil() as i32;
     let line: Vec<_> = (0..=steps).map(|i| i as f32 * 6.0).map(|x| (x, terrain(x))).collect();
     pen.line(&line, 1.0, soil);
-    if target == Target::Rock {
+    if pass.rock {
         let g = terrain(ROCK) - 0.5;
         pen.fill(&[(ROCK - 7.0, g), (ROCK - 5.0, g + 5.0), (ROCK + 1.0, g + 7.5), (ROCK + 6.0, g + 4.0), (ROCK + 8.0, g)], soil);
     }
@@ -552,7 +647,7 @@ pub fn draw(pen: &Pen, t: f32, target: Target, rover: RoverId, colors: &Theme) {
         }
     }
 
-    if target == Target::Rock && pose.shot > 0.0 {
+    if pose.shot > 0.0 {
         let target = (ROCK - 4.0, terrain(ROCK) + 5.0);
         pen.line(&[lens, target], 1.0, colors.accent.gamma_multiply(0.7 * pose.shot));
         pen.disc(target, 1.0 + 2.5 * pose.shot, colors.accent.gamma_multiply(pose.shot));
@@ -564,8 +659,16 @@ mod tests {
     use super::*;
 
     /// Un passage entier, à 30 images par seconde.
-    fn poses() -> Vec<Pose> {
-        (0..).map(|i| -LEAD + i as f32 / 30.0).take_while(|&t| t < TAIL).map(pose).collect()
+    fn poses(pass: impl Fn(f32) -> Pass) -> Vec<Pose> {
+        (0..).map(|i| pass(-LEAD + i as f32 / 30.0)).take_while(|p| p.t < p.end()).map(|p| pose(&p)).collect()
+    }
+
+    fn rock(t: f32) -> Pass {
+        Pass::regular(t, Target::Rock)
+    }
+
+    fn flashes(poses: &[Pose]) -> usize {
+        poses.windows(2).filter(|p| p[0].shot == 0.0 && p[1].shot > 0.0).count()
     }
 
     fn regular(minutes: u32, base: Base) -> Settings {
@@ -573,7 +676,7 @@ mod tests {
     }
 
     fn unix(unix: f64) -> Clocks {
-        Clocks { unix, ..Clocks::default() }
+        Clocks { unix, local: 0.0, lmst: (unix / MARS_SECOND).rem_euclid(86400.0) }
     }
 
     /// Même heure partout.
@@ -583,7 +686,7 @@ mod tests {
 
     #[test]
     fn goes_through_the_clock() {
-        let poses = poses();
+        let poses = poses(rock);
         let half = 40.0; // demi-longueur, bras compris
         let width = crate::WINDOW_SIZE[0];
         assert!(poses[0].x + half < MARGIN);
@@ -597,19 +700,18 @@ mod tests {
 
     #[test]
     fn shoots_only_when_stopped() {
-        let poses = poses();
+        let poses = poses(rock);
         assert!(poses.iter().filter(|p| p.shot > 0.0).all(|p| p.x == STOP));
-        let shots = poses.windows(2).filter(|p| p[0].shot == 0.0 && p[1].shot > 0.0).count();
-        assert_eq!(shots, SHOTS);
+        assert_eq!((flashes(&poses), rock(-BURN).shots()), (6, 6));
+        assert_eq!(Pass::regular(-2.0, Target::Time).shots(), 3);
         assert!(BURN < HALT && COOL < HALT);
-        assert!((DIGIT_SHOTS as f32 * SHOT - BURN).abs() < 1e-6);
-        assert!(BURN + WARM_UP < HALT && WARM_UP < DIGIT_SHOTS as f32 * SHOT);
+        assert!(BURN + WARM_UP < HALT && WARM_UP < BURN);
     }
 
     #[test]
     fn random_passes() {
         for r in [0, 1, 239, 240, 999_999] {
-            assert!((180.0..420.0).contains(&wait(r)));
+            assert!((180.0..360.0).contains(&wait(r)));
         }
         let (mut passes, settings) = (Passes::default(), Settings::default());
         // Une journée, à quatre images par seconde.
@@ -657,7 +759,7 @@ mod tests {
     }
 
     fn alarm(hour: u32, minute: u32, base: Base) -> Alarm {
-        Alarm { on: true, hour, minute, base, sound: true }
+        Alarm { on: true, hour, minute, base, seconds: 1, volume: 100 }
     }
 
     #[test]
@@ -666,7 +768,7 @@ mod tests {
         let settings = Settings { on: false, alarm: alarm(14, 30, Base::Utc), ..Settings::default() };
         let mut passes = Passes::default();
         let at = 14.5 * 3600.0;
-        let mut t = |secs| passes.at(&settings, &all(secs), false).map(|p| p.t);
+        let mut t = |secs| passes.at(&settings, &all(secs), false).0.map(|p| p.t);
         assert_eq!((t(at), t(at - 1.0), t(at + 86400.0), t(at + 3600.0)), (Some(0.0), Some(-1.0), Some(0.0), None));
         // Juste avant et après minuit.
         let night = alarm(0, 0, Base::Lmst);
@@ -675,45 +777,143 @@ mod tests {
         assert_eq!(Alarm { on: false, ..night }.time(&all(1.0)), None);
     }
 
-    /// Bruits entendus de `from` à `to`, à 30 images par seconde.
-    fn heard(settings: &Settings, from: f64, to: f64) -> Vec<(f64, usize)> {
+    /// Bruits entendus de `from` à `to`, à 30 images par seconde : début, tirs, niveau.
+    fn heard(settings: &Settings, from: f64, to: f64) -> Vec<(f64, usize, u32)> {
         let mut passes = Passes::default();
         let frames = ((to - from) * 30.0) as u32;
         (0..frames)
             .map(|i| from + f64::from(i) / 30.0)
-            .filter_map(|t| match passes.at(settings, &all(t), true)?.cue? {
-                Cue::Fire(shots) => Some((t, shots)),
-                Cue::Prepare(_) => None,
+            .filter_map(|t| match passes.at(settings, &all(t), true).1? {
+                Cue::Fire { shots, volume } => Some((t, shots, volume)),
+                _ => None,
             })
             .collect()
     }
 
+    const NOON: f64 = 43200.0;
+
     #[test]
     fn sound_starts_with_the_laser() {
-        let noon = 43200.0;
         let quiet = regular(5, Base::Local);
-        assert_eq!(heard(&quiet, noon - 60.0, noon + 600.0), []);
-        let loud = Settings { sound: true, ..quiet };
-        let sounds = heard(&loud, noon - 60.0, noon + 590.0);
+        assert_eq!(heard(&quiet, NOON - 60.0, NOON + 600.0), []);
+        let loud = Settings { volume: 40, ..quiet };
+        let sounds = heard(&loud, NOON - 60.0, NOON + 590.0);
         assert_eq!(sounds.len(), 2);
-        for ((t, shots), tick) in sounds.iter().zip([noon, noon + 300.0]) {
-            assert!((0.0..0.04).contains(&(t - (tick - 1.0))) && *shots == DIGIT_SHOTS);
+        for ((t, shots, volume), tick) in sounds.iter().zip([NOON, NOON + 300.0]) {
+            assert!((0.0..0.04).contains(&(t - (tick - 1.0))) && (*shots, *volume) == (3, 40));
         }
-        // Au hasard : la roche, avec tous les tirs.
-        let random = Settings { sound: true, ..Settings::default() };
-        assert_eq!(heard(&random, noon, noon + 60.0).iter().map(|s| s.1).collect::<Vec<_>>(), [SHOTS]);
+    }
+
+    /// Au hasard, le tir tombe quand même sur un changement de minute LMST.
+    #[test]
+    fn random_passes_shoot_on_the_lmst_minute() {
+        let settings = Settings { volume: 100, ..Settings::default() };
+        let mut passes = Passes::default();
+        let mut shots = Vec::new();
+        for i in 0..36_000 {
+            let secs = f64::from(i) / 10.0;
+            let now = Clocks { unix: 1e9 + secs, local: 0.0, lmst: 1000.0 + secs / MARS_SECOND };
+            if let (Some(pass), Some(Cue::Fire { .. })) = passes.at(&settings, &now, true) {
+                assert_eq!(pass.target, Target::Time);
+                let left = 60.0 - now.lmst % 60.0;
+                assert!((left * MARS_SECOND + f64::from(pass.t)).abs() < 0.01, "{left} {}", pass.t);
+                shots.push(secs);
+            }
+        }
+        assert!((8.0..85.0).contains(&shots[0]), "{shots:?}");
+        // Entre deux tirs : l'attente, le passage et au plus une minute.
+        assert!(shots.windows(2).all(|w| (200.0..450.0).contains(&(w[1] - w[0]))), "{shots:?}");
+        assert!(shots.len() >= 8);
     }
 
     #[test]
-    fn alarm_and_passes_have_their_own_sound() {
-        let noon = 43200.0;
-        let at = |settings: Settings| heard(&settings, noon - 90.0, noon + 390.0).len();
+    fn alarm_and_passes_have_their_own_volume() {
+        let at = |settings: Settings| -> Vec<u32> {
+            heard(&settings, NOON - 90.0, NOON + 390.0).iter().map(|s| s.2).collect()
+        };
         let both = Settings { alarm: alarm(12, 0, Base::Utc), ..regular(5, Base::Local) };
-        let silent = Alarm { sound: false, ..both.alarm };
-        assert_eq!(at(both), 1); // alarme seule
-        assert_eq!(at(Settings { sound: true, ..both }), 2); // et 12:05, une fois chacun
-        assert_eq!(at(Settings { sound: true, alarm: silent, ..both }), 2);
-        assert_eq!(at(Settings { alarm: silent, ..both }), 0);
+        let silent = Alarm { volume: 0, ..both.alarm };
+        assert_eq!(at(both), [100]); // alarme seule
+        assert_eq!(at(Settings { volume: 30, ..both }), [100, 30]); // et 12:05, une fois chacun
+        assert_eq!(at(Settings { volume: 30, alarm: silent, ..both }), [30, 30]);
+        assert!(at(Settings { alarm: silent, ..both }).is_empty());
+    }
+
+    #[test]
+    fn alarm_lasts_as_long_as_asked() {
+        for seconds in [1, 15, 60] {
+            let alarm = Alarm { seconds, ..alarm(12, 0, Base::Lmst) };
+            let settings = Settings { on: false, alarm, ..Settings::default() };
+            assert_eq!(heard(&settings, NOON - 20.0, NOON + 90.0)[0].1, 3 * seconds as usize);
+            // Sur la roche, dès que les chiffres ont changé.
+            let poses = poses(|t| Pass::alarm(t, Target::Time, &alarm, None));
+            assert_eq!(flashes(&poses), 3 * (seconds as usize - 1));
+            assert!(poses.iter().filter(|p| p.shot > 0.0).all(|p| p.x == STOP));
+        }
+    }
+
+    /// Un clic arrête le tir et le bruit ; le rover repart de là où il est.
+    #[test]
+    fn click_silences_the_alarm() {
+        let settings = Settings {
+            alarm: Alarm { seconds: 15, ..alarm(12, 0, Base::Utc) },
+            ..regular(1, Base::Local)
+        };
+        for click in [-10.0, -0.5, 5.0] {
+            let mut passes = Passes::default();
+            let (mut last, mut stopped, mut fired) = (None::<Pose>, None, false);
+            // Jusqu’à l’arrivée du passage de 12:01.
+            for i in 0..1950 {
+                let t = -20.0 + f64::from(i) / 30.0;
+                let (pass, cue) = passes.at(&settings, &all(NOON + t), true);
+                fired |= matches!(cue, Some(Cue::Fire { .. }));
+                if let Some(p) = pass {
+                    let pose = pose(&p);
+                    if let Some(last) = &last {
+                        assert!((0.0..1.0).contains(&(pose.x - last.x)), "{click} {t}");
+                    }
+                    if t > click + 0.1 {
+                        assert!(pose.shot == 0.0 && (t < -2.0 || pose.x > STOP - 1.0));
+                        assert!(p.t < -BURN || p.t > COOL || click > 0.0 || p.burning(Target::Time).is_none());
+                    }
+                    last = Some(pose);
+                } else if last.is_some() && stopped.is_none() {
+                    stopped = Some(t);
+                }
+                if t >= click && t < click + 0.03 {
+                    assert!(passes.silence());
+                }
+                if t > 30.0 {
+                    assert!(!passes.silence());
+                }
+            }
+            // Sorti sans attendre la fin prévue, et il ne revient pas.
+            let expected = click.max(-f64::from(HALT)) + f64::from(LEAVE);
+            assert!((stopped.unwrap() - expected).abs() < 0.1, "{click} {stopped:?}");
+            assert_eq!(fired, click > -1.0);
+            assert_eq!(last.unwrap().x.round(), END);
+        }
+    }
+
+    /// Application bloquée au moment du tir : l'alarme s'entend quand même.
+    #[test]
+    fn late_alarm_is_still_heard() {
+        let settings = Settings { alarm: Alarm { seconds: 15, ..alarm(12, 0, Base::Utc) }, ..Settings::default() };
+        let mut passes = Passes::default();
+        passes.at(&settings, &all(NOON - 2.0), true);
+        let (_, cue) = passes.at(&settings, &all(NOON + 4.0), true);
+        assert_eq!(cue, Some(Cue::Fire { shots: 30, volume: 100 }));
+        assert_eq!(passes.at(&settings, &all(NOON + 4.1), true).1, None);
+    }
+
+    #[test]
+    fn sound_stops_with_the_pass() {
+        let on = Settings { alarm: alarm(12, 0, Base::Utc), ..Settings::default() };
+        let mut passes = Passes::default();
+        assert!(passes.at(&on, &all(NOON), true).0.is_some());
+        let off = Settings { on: false, ..Settings::default() };
+        assert_eq!(passes.at(&off, &all(NOON), true), (None, Some(Cue::Stop)));
+        assert_eq!(passes.at(&off, &all(NOON), true), (None, None));
     }
 
     /// Une alarme qui tombe pendant un passage le remplace : le rover ne saute pas.
@@ -728,7 +928,7 @@ mod tests {
         for i in 0..7200 {
             let secs = noon - 120.0 + f64::from(i) / 30.0;
             let now = Clocks { lmst: secs + 20.0, ..all(secs) };
-            let t = passes.at(&settings, &now, true).map(|p| p.t);
+            let t = passes.at(&settings, &now, true).0.map(|p| p.t);
             if let (Some(a), Some(b)) = (last, t) {
                 assert!((0.0..0.1).contains(&(b - a)), "{a} {b}");
             }

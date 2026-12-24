@@ -722,6 +722,7 @@ mod window {
 
     pub fn hide(ctx: &egui::Context) {
         VISIBLE.store(false, Ordering::Relaxed);
+        super::sound::stop();
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         ctx.request_repaint();
     }
@@ -1686,13 +1687,13 @@ impl eframe::App for MarsClockApp {
         let local = (unix + f64::from(offset)).rem_euclid(86400.0);
         let clocks = rover::Clocks { unix, local, lmst: mt.lmst_hours * 3600.0 };
         rover::schedule(&self.animation, &clocks);
-        let pass = self.passes.at(&self.animation, &clocks, self.view == View::Rover);
-        match pass.and_then(|p| p.cue) {
-            Some(rover::Cue::Prepare(shots)) => sound::prepare(shots),
-            Some(rover::Cue::Fire(shots)) => sound::laser(shots),
+        let (pass, cue) = self.passes.at(&self.animation, &clocks, self.view == View::Rover);
+        match cue {
+            Some(rover::Cue::Prepare { shots }) => sound::prepare(shots),
+            Some(rover::Cue::Fire { shots, volume }) => sound::laser(shots, volume),
+            Some(rover::Cue::Stop) => sound::stop(),
             None => {}
         }
-        let pass = pass.map(|p| (p.t, p.target));
 
         egui::CentralPanel::default().frame(card).show(ctx, |ui| {
             let spacing = ui.spacing_mut();
@@ -1701,8 +1702,8 @@ impl eframe::App for MarsClockApp {
             // Le rover d'abord : les textes passent devant lui.
             let area = ui.max_rect().expand2(egui::vec2(16.0, 12.0) * z);
             let pen = rover::Pen::new(ui.painter(), area, z);
-            if let Some((t, target)) = pass {
-                rover::draw(&pen, t, target, self.rover, &colors);
+            if let Some(pass) = &pass {
+                rover::draw(&pen, pass, self.rover, &colors);
                 ctx.request_repaint_after(rover::FRAME);
             }
             // Place des chiffres brûlés par le laser.
@@ -1757,8 +1758,8 @@ impl eframe::App for MarsClockApp {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let font = FontId::proportional(12.0 * z);
                     let mut job = egui::text::LayoutJob::default();
-                    let pass = pass.filter(|p| p.1 == rover::Target::Corner);
-                    let burn = rover::Burn::append(&mut job, &corner, font, colors.faint, pass, &colors);
+                    let target = rover::Target::Corner;
+                    let burn = rover::Burn::append(&mut job, &corner, font, colors.faint, target, pass, &colors);
                     let rect = ui.label(job).rect;
                     burnt = burnt.or(burn.place(ui.painter(), rect));
                 });
@@ -1775,13 +1776,13 @@ impl eframe::App for MarsClockApp {
                     0.0,
                     egui::TextFormat::simple(font.clone(), colors.accent),
                 );
-                let pass = pass.filter(|p| p.1 == rover::Target::Time);
-                let burn = rover::Burn::append(&mut job, &time, font, colors.time, pass, &colors);
+                let target = rover::Target::Time;
+                let burn = rover::Burn::append(&mut job, &time, font, colors.time, target, pass, &colors);
                 let rect = ui.add(egui::Label::new(job).extend()).rect;
                 burnt = burnt.or(burn.place(ui.painter(), rect));
             });
-            if let (Some((t, _)), Some(digits)) = (pass, burnt) {
-                rover::draw_burn(&pen, t, digits, self.rover, &colors);
+            if let (Some(pass), Some(digits)) = (&pass, burnt) {
+                rover::draw_burn(&pen, pass, digits, self.rover, &colors);
             }
 
             // Zone interactive sur toute la carte : déplacement + clic droit.
@@ -1795,6 +1796,10 @@ impl eframe::App for MarsClockApp {
             // avalerait le clic du menu.
             if bg.drag_started_by(egui::PointerButton::Primary) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            // Un clic arrête l'alarme en cours.
+            if bg.clicked_by(egui::PointerButton::Primary) && self.passes.silence() {
+                sound::stop();
             }
             if bg.double_clicked_by(egui::PointerButton::Primary) {
                 self.hide_clock(ctx);

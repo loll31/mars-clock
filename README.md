@@ -82,18 +82,22 @@ connexion, les dernières valeurs connues sont conservées.
 ### Animation
 
 - **Au hasard** (par défaut) : le rover passe toutes les 3 à 7 minutes et tire sur
-  une roche.
-- **Toutes les 1 à 60 minutes**, comptées depuis minuit en heure locale ou en heure
-  LMST du rover : il tire sur les chiffres qui changent. Le « 59 » brûle et disparaît
-  à l'instant où « 00 » s'affiche ; au changement d'heure, les minutes brûlent aussi.
-
+  les chiffres de l'heure LMST quand la minute change. Le « 59 » brûle et disparaît à
+  l'instant où « 00 » s'affiche ; au changement d'heure, les minutes brûlent aussi.
+- **Toutes les 1 à 60 minutes** (10 au départ), comptées depuis minuit en heure locale
+  ou en heure LMST du rover.
 - **Alarme** : un tir chaque jour (ou chaque sol) à l'heure choisie, en LMST du rover
-  affiché ou en UTC, avec ou sans les passages ci-dessus. Si l'horloge est cachée,
-  elle réapparaît une dizaine de secondes avant. L'application doit être lancée et
+  choisi ou en UTC, avec ou sans les passages ci-dessus. Le tir commence sur les
+  chiffres et continue sur une roche, 15 secondes en tout (réglable de 1 à 60). Un
+  clic sur l'horloge l'arrête et le rover repart. Si l'horloge est cachée, elle
+  réapparaît une dizaine de secondes avant. L'application doit être lancée et
   l'ordinateur éveillé.
-- **Son du laser** : au choix pour les passages, pour l'alarme ou les deux. C'est
-  l'enregistrement fait sur Mars par le microphone de SuperCam le 2 mars 2021. Sous
-  Linux, il faut `pw-play`, `paplay` ou `aplay`, présents sur la plupart des bureaux.
+- **Son du laser** : un niveau pour les passages (0 au départ, donc muet) et un pour
+  l'alarme. C'est l'enregistrement fait sur Mars par le microphone de SuperCam le
+  2 mars 2021. Sous Linux, il faut `pw-play`, `paplay` ou `aplay`, présents sur la
+  plupart des bureaux.
+
+Dans les champs, les touches + et − changent le nombre d'une unité.
 
 Si l'heure affichée n'est pas celle qui règle le tir, il vise l'heure UTC du
 coin (tir réglé sur l'heure locale ou UTC, horloge en LMST) ou une roche (réglé sur
