@@ -1,18 +1,20 @@
 //! Petit rover qui traverse de temps en temps le fond de l'horloge, derrière les
-//! textes : il arrive, s'arrête, analyse une roche au laser (ChemCam ou
-//! SuperCam), puis repart.
+//! textes : il arrive, s'arrête, tire au laser (ChemCam ou SuperCam), puis repart.
 //!
+//! Au hasard, il analyse une roche. À intervalle régulier, il brûle les chiffres
+//! qui changent : le « 59 » disparaît sous le tir juste avant « 00 ».
+//!
+//! Tous les temps sont comptés, en secondes terrestres, à partir de cet instant.
 //! Les distances sont en points, à zoom 1 ; x part du bord gauche de l'horloge,
 //! y monte depuis le sol.
 
-use crate::theme::Theme;
+use crate::theme::{mix, Theme};
 use crate::RoverId;
-use eframe::egui::{vec2, Color32, Painter, Pos2, Rect, Shape, Stroke};
-use std::time::{Duration, Instant};
+use eframe::egui::{text::LayoutJob, vec2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, TextFormat};
+use std::time::Duration;
 
-/// Premier passage, peu après le lancement.
-const FIRST: Duration = Duration::from_secs(8);
-/// Attente entre deux passages, tirée au hasard entre ces bornes.
+/// Attente avant le premier passage au hasard, puis entre deux (bornes).
+const FIRST: f64 = 8.0;
 const WAIT: std::ops::Range<u64> = 180..420;
 /// Temps entre deux images pendant un passage.
 pub const FRAME: Duration = Duration::from_millis(33);
@@ -21,15 +23,22 @@ pub const FRAME: Duration = Duration::from_millis(33);
 const SPEED: f32 = 22.0;
 /// Le rover entre et sort entièrement caché.
 const START: f32 = -45.0;
-const STOP: f32 = 165.0;
+const STOP: f32 = 215.0;
 const END: f32 = 390.0;
-/// Durée de l'arrêt devant la roche, en secondes.
-const PAUSE: f32 = 5.0;
-/// Tirs laser : début après l'arrêt, durée et nombre.
-const SHOTS_AFTER: f32 = 1.2;
+/// Durée de l'arrêt avant le tir, et autant après.
+const HALT: f32 = 2.5;
+/// Durée d'un passage avant et après le tir.
+const LEAD: f32 = HALT + (STOP - START) / SPEED;
+const TAIL: f32 = HALT + (END - STOP) / SPEED;
+
+/// Tirs sur la roche : début, durée et nombre.
+const SHOTS_FROM: f32 = -1.3;
 const SHOT: f32 = 0.5;
 const SHOTS: usize = 5;
 const ROCK: f32 = STOP + 62.0;
+/// Le tir sur les chiffres dure le temps du « 59 » ; les nouveaux refroidissent.
+const BURN: f32 = 1.0;
+const COOL: f32 = 0.8;
 
 const WHEEL: f32 = 6.0;
 const WHEELS: [f32; 3] = [-22.0, -1.0, 21.0];
@@ -37,89 +46,209 @@ const WHEELS: [f32; 3] = [-22.0, -1.0, 21.0];
 const GROUND: f32 = 7.0;
 const MARGIN: f32 = 5.0;
 
-/// Passages du rover.
-pub struct Passes {
-    next: Instant,
-    /// Début du passage en cours et rover qui passe.
-    current: Option<(Instant, RoverId)>,
+/// Secondes terrestres par seconde LMST.
+const MARS_SECOND: f64 = 1.027_491_251_7;
+
+/// Heure qui règle les passages à intervalle régulier.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+pub enum Base {
+    /// Heure locale de l'ordinateur.
+    Local,
+    /// Heure LMST du rover choisi.
+    Lmst,
 }
 
-impl Default for Passes {
+/// Réglages de l'animation.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub on: bool,
+    /// Passages au hasard, sinon toutes les `minutes`.
+    pub random: bool,
+    /// De 1 à 60, comptées depuis minuit dans l'heure `base`.
+    pub minutes: u32,
+    pub base: Base,
+}
+
+impl Default for Settings {
     fn default() -> Self {
-        Self { next: Instant::now() + FIRST, current: None }
+        Self { on: true, random: true, minutes: 5, base: Base::Lmst }
     }
+}
+
+/// Cible du laser.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Target {
+    Rock,
+    /// Grande heure de l'horloge.
+    Time,
+    /// Heure UTC, dans le coin.
+    Corner,
+}
+
+impl Settings {
+    /// Ce qui change à l'écran à l'instant du tir ; la roche si rien ne change.
+    pub fn target(&self, lmst_shown: bool) -> Target {
+        match (self.random, self.base, lmst_shown) {
+            (false, Base::Lmst, true) | (false, Base::Local, false) => Target::Time,
+            // Les minutes changent en même temps en heure locale et en UTC.
+            (false, Base::Local, true) => Target::Corner,
+            _ => Target::Rock,
+        }
+    }
+}
+
+/// Suivi des passages.
+#[derive(Default)]
+pub struct Passes {
+    /// Prochain tir au hasard (secondes Unix).
+    next: Option<f64>,
 }
 
 impl Passes {
-    /// Dessine le passage en cours dans la carte ; `true` s'il y en a un.
-    pub fn paint(&mut self, painter: &Painter, card: Rect, zoom: f32, rover: RoverId, colors: &Theme) -> bool {
-        let now = Instant::now();
-        if self.current.is_none() && now >= self.next {
-            self.current = Some((now, rover));
+    /// Temps par rapport au tir du passage en cours, négatif avant ; `None` si
+    /// aucun rover ne passe. `local` et `lmst` : secondes depuis minuit.
+    pub fn time(&mut self, settings: &Settings, unix: f64, local: f64, lmst: f64) -> Option<f32> {
+        if !settings.on || !settings.random {
+            self.next = None;
         }
-        let Some((start, shown)) = self.current else { return false };
-        // Un autre rover choisi pendant le passage : il s'en va.
-        let pose = pose((now - start).as_secs_f32()).filter(|_| shown == rover);
-        let Some(pose) = pose else {
-            self.current = None;
-            self.next = now + wait(random());
-            return false;
+        if !settings.on {
+            return None;
+        }
+        let t = if settings.random {
+            let next = *self.next.get_or_insert(unix + FIRST + f64::from(LEAD));
+            let t = (unix - next) as f32;
+            // Passé, ou horloge du système reculée.
+            if t >= TAIL || t < -(WAIT.end as f32) - LEAD {
+                self.next = Some(unix + wait(random()) + f64::from(LEAD));
+                return None;
+            }
+            t
+        } else {
+            let (now, rate) = match settings.base {
+                Base::Local => (local, 1.0),
+                Base::Lmst => (lmst, MARS_SECOND),
+            };
+            around_tick(now, settings.minutes, rate)
         };
-        let clip = card.shrink2(vec2(MARGIN, 1.0) * zoom);
-        let pen = Pen {
-            painter: painter.with_clip_rect(clip.intersect(painter.clip_rect())),
-            origin: card.left_bottom() - vec2(0.0, GROUND * zoom),
-            zoom,
-        };
-        draw(&pen, &pose, rover, colors);
-        true
+        (-LEAD..TAIL).contains(&t).then_some(t)
     }
 }
 
-/// Hasard suffisant ici, sans bibliothèque : les nanosecondes de l'heure.
+/// Temps par rapport au multiple de `minutes` le plus proche du passage :
+/// celui qui vient, ou celui qui vient d'avoir lieu.
+fn around_tick(now: f64, minutes: u32, rate: f64) -> f32 {
+    let period = f64::from(minutes.clamp(1, 60) * 60);
+    let last = (now / period).floor() * period;
+    let next = (last + period).min(86400.0);
+    let (since, until) = (((now - last) * rate) as f32, ((next - now) * rate) as f32);
+    if since < TAIL { since } else { -until }
+}
+
+/// Hasard suffisant ici, sans bibliothèque : les microsecondes de l'heure.
 fn random() -> u64 {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     u64::from(now.map_or(0, |t| t.subsec_nanos()) / 1000)
 }
 
-fn wait(random: u64) -> Duration {
-    Duration::from_secs(WAIT.start + random % (WAIT.end - WAIT.start))
+fn wait(random: u64) -> f64 {
+    (WAIT.start + random % (WAIT.end - WAIT.start)) as f64
 }
 
 /// État du passage à un instant.
 #[derive(Debug, PartialEq)]
 struct Pose {
     x: f32,
-    /// Éclat du tir laser en cours, de 0 à 1.
-    laser: f32,
+    /// Éclat du tir sur la roche, de 0 à 1.
+    shot: f32,
     /// Visibilité du sol et de la roche, de 0 à 1.
     ground: f32,
 }
 
-/// `None` une fois le rover sorti.
-fn pose(t: f32) -> Option<Pose> {
-    let arrive = (STOP - START) / SPEED;
-    let leave = arrive + PAUSE;
-    let end = leave + (END - STOP) / SPEED;
-    if t >= end {
-        return None;
-    }
-    let x = if t < arrive {
-        START + t * SPEED
-    } else if t < leave {
+fn pose(t: f32) -> Pose {
+    let x = if t < -HALT {
+        STOP + (t + HALT) * SPEED
+    } else if t < HALT {
         STOP
     } else {
-        STOP + (t - leave) * SPEED
+        STOP + (t - HALT) * SPEED
     };
-    let shot = (t - arrive - SHOTS_AFTER) / SHOT;
-    let laser = if shot >= 0.0 && shot < SHOTS as f32 {
+    let shot = (t - SHOTS_FROM) / SHOT;
+    let shot = if shot >= 0.0 && shot < SHOTS as f32 {
         // Bref éclat au début de chaque tir.
         (1.0 - shot.fract() * 2.0).max(0.0)
     } else {
         0.0
     };
-    let ground = (t.min(end - t) / 1.5).clamp(0.0, 1.0);
-    Some(Pose { x, laser, ground })
+    let ground = ((t + LEAD).min(TAIL - t) / 1.5).clamp(0.0, 1.0);
+    Pose { x, shot, ground }
+}
+
+/// Nombre de caractères brûlés à la fin de `text` (« HH:MM:SS », ou « … HH:MM »
+/// dans le coin) : les secondes, et les minutes ou les heures arrivées au bout.
+fn burnt(text: &str, target: Target, t: f32) -> usize {
+    let (minute, hour) = if t < 0.0 { ("59", "23") } else { ("00", "00") };
+    let group = |n: usize| text.get(text.len().saturating_sub(3 * n - 1)..).and_then(|s| s.get(..2));
+    let groups = match target {
+        Target::Rock => return 0,
+        Target::Corner if group(1) == Some(minute) => 2,
+        Target::Corner => 1,
+        Target::Time if group(2) != Some(minute) => 1,
+        Target::Time if group(3) != Some(hour) => 2,
+        Target::Time => 3,
+    };
+    3 * groups - 1
+}
+
+/// Couleur des chiffres visés : ils chauffent, disparaissent, puis les nouveaux
+/// refroidissent.
+fn heat(t: f32, normal: Color32, colors: &Theme) -> Color32 {
+    let hot = colors.hot();
+    let burn = 1.0 + t / BURN;
+    if t >= 0.0 {
+        mix(hot, normal, (t / COOL).min(1.0))
+    } else if burn < 0.7 {
+        mix(normal, hot, (burn / 0.7).max(0.0))
+    } else {
+        hot.gamma_multiply((1.0 - burn) / 0.3)
+    }
+}
+
+/// Texte de l'horloge visé par le laser.
+pub struct Burn {
+    font: FontId,
+    /// Partie brûlée, à la fin du texte ; vide hors du tir.
+    end: String,
+}
+
+impl Burn {
+    /// Ajoute `text` à `job`, avec la fin brûlée si `t` et `target` le demandent.
+    pub fn append(
+        job: &mut LayoutJob,
+        text: &str,
+        font: FontId,
+        normal: Color32,
+        pass: Option<(f32, Target)>,
+        colors: &Theme,
+    ) -> Self {
+        let (n, color) = match pass {
+            Some((t, target)) if (-BURN..COOL).contains(&t) => (burnt(text, target, t), heat(t, normal, colors)),
+            _ => (0, normal),
+        };
+        let (start, end) = text.split_at(text.len() - n);
+        job.append(start, 0.0, TextFormat::simple(font.clone(), normal));
+        job.append(end, 0.0, TextFormat::simple(font.clone(), color));
+        Self { font, end: end.to_string() }
+    }
+
+    /// Place des chiffres brûlés, à droite du texte affiché dans `rect`.
+    pub fn place(&self, painter: &Painter, rect: Rect) -> Option<Rect> {
+        if self.end.is_empty() {
+            return None;
+        }
+        let galley = painter.layout_no_wrap(self.end.clone(), self.font.clone(), Color32::WHITE);
+        Some(Rect::from_min_max(rect.right_top() - vec2(galley.size().x, 0.0), rect.right_bottom()))
+    }
 }
 
 /// Hauteur du sol, légèrement bosselé.
@@ -127,13 +256,22 @@ fn terrain(x: f32) -> f32 {
     0.9 * (x * 0.071).sin() + 0.6 * (x * 0.163 + 1.0).sin()
 }
 
-struct Pen {
+pub struct Pen {
     painter: Painter,
     origin: Pos2,
     zoom: f32,
 }
 
 impl Pen {
+    pub fn new(painter: &Painter, card: Rect, zoom: f32) -> Self {
+        let clip = card.shrink2(vec2(MARGIN, 1.0) * zoom);
+        Self {
+            painter: painter.with_clip_rect(clip.intersect(painter.clip_rect())),
+            origin: card.left_bottom() - vec2(0.0, GROUND * zoom),
+            zoom,
+        }
+    }
+
     fn at(&self, p: (f32, f32)) -> Pos2 {
         self.origin + vec2(p.0, -p.1) * self.zoom
     }
@@ -154,7 +292,73 @@ impl Pen {
     }
 }
 
-fn draw(pen: &Pen, pose: &Pose, rover: RoverId, colors: &Theme) {
+/// Sol sous les roues et assiette de la caisse.
+struct Stance {
+    x: f32,
+    ground: [f32; 3],
+    slope: f32,
+    lift: f32,
+}
+
+impl Stance {
+    fn new(x: f32) -> Self {
+        let ground = WHEELS.map(|w| terrain(x + w));
+        let slope = (ground[2] - ground[0]) / (WHEELS[2] - WHEELS[0]);
+        Self { x, ground, slope, lift: (ground[0] + ground[2]) / 2.0 }
+    }
+
+    /// Point de la caisse, qui suit la pente moyenne sous les roues.
+    fn body(&self, x: f32, y: f32) -> (f32, f32) {
+        (self.x + x, y + self.lift + self.slope * x)
+    }
+
+    fn hub(&self, i: usize) -> (f32, f32) {
+        (self.x + WHEELS[i], self.ground[i] + WHEEL)
+    }
+}
+
+/// Demi-largeur et demi-hauteur de la tête, rayon de l'objectif : ChemCam, ou
+/// SuperCam, plus large.
+fn head(rover: RoverId) -> (f32, f32, f32) {
+    match rover {
+        RoverId::Curiosity => (5.0, 3.5, 2.0),
+        RoverId::Perseverance => (6.5, 4.5, 2.8),
+    }
+}
+
+fn lens(stance: &Stance, rover: RoverId) -> (f32, f32) {
+    let (w, _, eye) = head(rover);
+    stance.body(14.0 + w - eye - 0.8, 46.0)
+}
+
+/// Tir sur les chiffres placés dans `digits`, par-dessus les textes.
+pub fn draw_burn(pen: &Pen, t: f32, digits: Rect, rover: RoverId, colors: &Theme) {
+    let hot = colors.hot();
+    let from = pen.at(lens(&Stance::new(pose(t).x), rover));
+    // Le faisceau balaie les chiffres et s'éteint à l'instant où ils changent.
+    let burn = (1.0 + t / BURN).clamp(0.0, 1.0);
+    let hit = Pos2::new(digits.left() + burn * digits.width(), digits.center().y);
+    if t < 0.0 {
+        let power = 0.8 + 0.2 * (t * 70.0).sin();
+        let z = pen.zoom;
+        pen.painter.line_segment([from, hit], Stroke::new(3.0 * z, hot.gamma_multiply(0.25 * power)));
+        pen.painter.line_segment([from, hit], Stroke::new(1.2 * z, hot.gamma_multiply(power)));
+        pen.painter.circle_filled(hit, (2.0 + power) * z, hot.gamma_multiply(power));
+    }
+    // Étincelles, qui montent encore un peu après le tir.
+    let fade = if t < 0.0 { 1.0 } else { (1.0 - t / COOL).max(0.0) };
+    for k in 0..8 {
+        let k = k as f32;
+        let age = ((t + BURN) * 1.6 + k * 0.37).fract();
+        let x = digits.left() + (k * 0.618).fract() * digits.width() * burn;
+        let at = Pos2::new(x + (k * 2.4).sin() * 8.0 * age * pen.zoom, digits.center().y - 18.0 * age * pen.zoom);
+        pen.painter.circle_filled(at, 0.9 * pen.zoom, hot.gamma_multiply((1.0 - age) * fade));
+    }
+}
+
+/// Rover, sol et roche éventuelle, à dessiner avant les textes.
+pub fn draw(pen: &Pen, t: f32, target: Target, rover: RoverId, colors: &Theme) {
+    let pose = &pose(t);
     let percy = rover == RoverId::Perseverance;
     // Teintes proches du fond : l'heure reste lisible par-dessus.
     let (body, detail, soil) = (colors.shade(0.13), colors.shade(0.22), colors.shade(0.16 * pose.ground));
@@ -164,15 +368,14 @@ fn draw(pen: &Pen, pose: &Pose, rover: RoverId, colors: &Theme) {
     let steps = (width / pen.zoom / 6.0).ceil() as i32;
     let line: Vec<_> = (0..=steps).map(|i| i as f32 * 6.0).map(|x| (x, terrain(x))).collect();
     pen.line(&line, 1.0, soil);
-    let g = terrain(ROCK) - 0.5;
-    pen.fill(&[(ROCK - 7.0, g), (ROCK - 5.0, g + 5.0), (ROCK + 1.0, g + 7.5), (ROCK + 6.0, g + 4.0), (ROCK + 8.0, g)], soil);
+    if target == Target::Rock {
+        let g = terrain(ROCK) - 0.5;
+        pen.fill(&[(ROCK - 7.0, g), (ROCK - 5.0, g + 5.0), (ROCK + 1.0, g + 7.5), (ROCK + 6.0, g + 4.0), (ROCK + 8.0, g)], soil);
+    }
 
-    // Caisse : suit la pente moyenne sous les roues.
-    let ground = WHEELS.map(|w| terrain(pose.x + w));
-    let slope = (ground[2] - ground[0]) / (WHEELS[2] - WHEELS[0]);
-    let lift = (ground[0] + ground[2]) / 2.0;
-    let p = |x: f32, y: f32| (pose.x + x, y + lift + slope * x);
-    let hub = |i: usize| (pose.x + WHEELS[i], ground[i] + WHEEL);
+    let stance = Stance::new(pose.x);
+    let p = |x: f32, y: f32| stance.body(x, y);
+    let hub = |i: usize| stance.hub(i);
 
     // Générateur nucléaire, à l'arrière.
     pen.fill(&[p(-37.0, 27.0), p(-27.0, 21.0), p(-23.0, 29.0), p(-33.0, 35.0)], detail);
@@ -186,10 +389,9 @@ fn draw(pen: &Pen, pose: &Pose, rover: RoverId, colors: &Theme) {
     // Bras replié et tourelle, plus grosse sur Perseverance.
     pen.line(&[p(21.0, 23.0), p(31.0, 26.0), p(32.0, 19.0)], 2.0, detail);
     pen.disc(p(32.0, 17.0), if percy { 4.2 } else { 3.2 }, detail);
-    // Tête : ChemCam, ou SuperCam, plus large.
-    let (w, h, eye) = if percy { (6.5, 4.5, 2.8) } else { (5.0, 3.5, 2.0) };
+    let (w, h, eye) = head(rover);
     pen.fill(&[p(14.0 - w, 46.0 - h), p(14.0 + w, 46.0 - h), p(14.0 + w, 46.0 + h), p(14.0 - w, 46.0 + h)], detail);
-    let lens = p(14.0 + w - eye - 0.8, 46.0);
+    let lens = lens(&stance, rover);
     pen.disc(lens, eye, colors.background);
 
     // Suspension : une barre vers la roue avant, une bascule pour les deux autres.
@@ -208,10 +410,10 @@ fn draw(pen: &Pen, pose: &Pose, rover: RoverId, colors: &Theme) {
         }
     }
 
-    if pose.laser > 0.0 {
+    if target == Target::Rock && pose.shot > 0.0 {
         let target = (ROCK - 4.0, terrain(ROCK) + 5.0);
-        pen.line(&[lens, target], 1.0, colors.accent.gamma_multiply(0.7 * pose.laser));
-        pen.disc(target, 1.0 + 2.5 * pose.laser, colors.accent.gamma_multiply(pose.laser));
+        pen.line(&[lens, target], 1.0, colors.accent.gamma_multiply(0.7 * pose.shot));
+        pen.disc(target, 1.0 + 2.5 * pose.shot, colors.accent.gamma_multiply(pose.shot));
     }
 }
 
@@ -221,7 +423,11 @@ mod tests {
 
     /// Un passage entier, à 30 images par seconde.
     fn poses() -> Vec<Pose> {
-        (0..).map_while(|i| pose(i as f32 / 30.0)).collect()
+        (0..).map(|i| -LEAD + i as f32 / 30.0).take_while(|&t| t < TAIL).map(pose).collect()
+    }
+
+    fn regular(minutes: u32, base: Base) -> Settings {
+        Settings { on: true, random: false, minutes, base }
     }
 
     #[test]
@@ -232,24 +438,95 @@ mod tests {
         assert!(poses[0].x + half < MARGIN);
         assert!(poses.last().unwrap().x - half > width - MARGIN);
         assert!(poses.windows(2).all(|p| (0.0..1.0).contains(&(p[1].x - p[0].x))));
-        let secs = poses.len() as f32 / 30.0;
-        assert!((15.0..35.0).contains(&secs), "{secs}");
-        // Sol et roche apparaissent et disparaissent en fondu.
+        // Le sol apparaît et disparaît en fondu.
         assert!(poses[0].ground < 0.05 && poses.last().unwrap().ground < 0.05);
+        // Même toutes les minutes, un passage finit avant le suivant.
+        assert!(LEAD + TAIL < 40.0);
     }
 
     #[test]
     fn shoots_only_when_stopped() {
         let poses = poses();
-        assert!(poses.iter().filter(|p| p.laser > 0.0).all(|p| p.x == STOP));
-        let shots = poses.windows(2).filter(|p| p[0].laser == 0.0 && p[1].laser > 0.0).count();
+        assert!(poses.iter().filter(|p| p.shot > 0.0).all(|p| p.x == STOP));
+        let shots = poses.windows(2).filter(|p| p[0].shot == 0.0 && p[1].shot > 0.0).count();
         assert_eq!(shots, SHOTS);
+        assert!(BURN < HALT && COOL < HALT);
     }
 
     #[test]
-    fn waits_between_passes() {
+    fn random_passes() {
         for r in [0, 1, 239, 240, 999_999] {
-            assert!(WAIT.contains(&wait(r).as_secs()));
+            assert!((180.0..420.0).contains(&wait(r)));
         }
+        let (mut passes, settings) = (Passes::default(), Settings::default());
+        // Une journée, à quatre images par seconde.
+        let shown: Vec<bool> =
+            (0..345_600).map(|i| passes.time(&settings, 1e9 + f64::from(i) / 4.0, 0.0, 0.0).is_some()).collect();
+        let count = shown.windows(2).filter(|w| !w[0] && w[1]).count();
+        assert!((190..430).contains(&count), "{count}");
+        // Arrêtée, ou l'horloge du système recule.
+        assert_eq!(passes.time(&Settings { on: false, ..settings }, 1e9, 0.0, 0.0), None);
+        passes.next = Some(2e9);
+        passes.time(&settings, 1e9, 0.0, 0.0);
+        assert!(passes.next.unwrap() < 1e9 + 500.0);
+    }
+
+    #[test]
+    fn regular_passes_shoot_on_time() {
+        let mut passes = Passes::default();
+        let mut at = |minutes, base, secs: f64| passes.time(&regular(minutes, base), 0.0, secs, secs);
+        // 12:05:00 : tir ; avant, le temps qui reste.
+        let noon5 = 12.0 * 3600.0 + 300.0;
+        assert_eq!(at(5, Base::Local, noon5), Some(0.0));
+        assert_eq!(at(5, Base::Local, noon5 - 1.0), Some(-1.0));
+        assert_eq!(at(5, Base::Local, noon5 + 1.0), Some(1.0));
+        assert_eq!(at(5, Base::Local, noon5 + 60.0), None);
+        assert_eq!(at(60, Base::Local, noon5), None);
+        assert_eq!(at(60, Base::Local, 13.0 * 3600.0), Some(0.0));
+        // Une seconde LMST dure un peu plus d'une seconde terrestre.
+        let t = at(5, Base::Lmst, noon5 - 1.0).unwrap();
+        assert!((t + 1.0275).abs() < 0.001, "{t}");
+        // Minuit, même si la période ne divise pas la journée.
+        assert_eq!(at(7, Base::Local, 86399.0), Some(-1.0));
+        assert_eq!(at(7, Base::Local, 1.0), Some(1.0));
+        // Toutes les minutes : un passage par minute.
+        let shown: Vec<bool> = (0..14400).map(|i| at(1, Base::Local, f64::from(i) / 4.0).is_some()).collect();
+        assert_eq!(shown.windows(2).filter(|w| !w[0] && w[1]).count(), 60);
+    }
+
+    #[test]
+    fn target_is_what_changes() {
+        assert_eq!(regular(1, Base::Lmst).target(true), Target::Time);
+        assert_eq!(regular(1, Base::Lmst).target(false), Target::Rock);
+        assert_eq!(regular(1, Base::Local).target(true), Target::Corner);
+        assert_eq!(regular(1, Base::Local).target(false), Target::Time);
+        assert_eq!(Settings::default().target(true), Target::Rock);
+    }
+
+    #[test]
+    fn burns_the_digits_that_roll_over() {
+        let end = |text: &'static str, target, t| &text[text.len() - burnt(text, target, t)..];
+        assert_eq!(end("12:34:59", Target::Time, -0.5), "59");
+        assert_eq!(end("12:35:00", Target::Time, 0.1), "00");
+        assert_eq!(end("12:59:59", Target::Time, -0.5), "59:59");
+        assert_eq!(end("13:00:00", Target::Time, 0.1), "00:00");
+        assert_eq!(end("23:59:59", Target::Time, -0.5), "23:59:59");
+        assert_eq!(end("00:00:00", Target::Time, 0.1), "00:00:00");
+        assert_eq!(end("UTC 12:34", Target::Corner, -0.5), "34");
+        assert_eq!(end("UTC 12:59", Target::Corner, -0.5), "12:59");
+        assert_eq!(end("UTC 13:00", Target::Corner, 0.1), "13:00");
+        assert_eq!(end("12:34:59", Target::Rock, -0.5), "");
+    }
+
+    /// Les vieux chiffres ont disparu quand les nouveaux arrivent.
+    #[test]
+    fn digits_burn_out_exactly_on_the_change() {
+        let colors = Theme::new(crate::theme::DEFAULT_BACKGROUND);
+        let normal = colors.time;
+        assert_eq!(heat(-BURN, normal, &colors), normal);
+        assert_eq!(heat(-BURN * 0.3, normal, &colors).a(), 255);
+        assert!(heat(-0.01, normal, &colors).a() < 20);
+        assert_eq!(heat(0.0, normal, &colors), colors.hot());
+        assert_eq!(heat(COOL, normal, &colors), normal);
     }
 }

@@ -7,8 +7,14 @@ numéros de version selon le [versionnage sémantique](https://semver.org/lang/f
 
 ### Ajouté
 
-- De temps en temps, le rover choisi traverse le fond de l'horloge et s'arrête pour
-  analyser une roche au laser.
+- Le rover choisi traverse de temps en temps le fond de l'horloge et tire au laser :
+  au hasard, sur une roche, ou toutes les 1 à 60 minutes (heure locale ou LMST), sur
+  les chiffres qui changent. L'animation se règle ou s'arrête dans les réglages.
+
+### Corrigé
+
+- Conversion : les lettres tapées dans un champ sont ignorées ; elles effaçaient le
+  nombre sélectionné.
 
 ## [1.2.0] « Chambeyron » — 2026-12-24
 

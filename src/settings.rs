@@ -1,15 +1,16 @@
 //! Fenêtre des réglages : raccourci global, longitude de l'heure LMST, couleur du
-//! fond, premier plan, lancement à l'ouverture de session et mises à jour.
+//! fond, animation, premier plan, lancement à l'ouverture de session et mises à jour.
 
 use crate::hotkey::Shortcut;
 use crate::i18n::tr;
 use crate::theme::{self, ACCENT, DIM};
 use crate::position::{self, LonMode, Position, Positions};
+use crate::rover::{self, Base};
 use crate::{autostart, update, window, MarsClockApp, RoverId};
 use eframe::egui::color_picker::{color_picker_color32, Alpha};
 use eframe::egui::{self, Key, RichText, ViewportCommand};
 
-const SIZE: [f32; 2] = [460.0, 445.0];
+const SIZE: [f32; 2] = [460.0, 555.0];
 const PALETTE_SIZE: [f32; 2] = [300.0, 445.0];
 
 pub struct State {
@@ -39,12 +40,14 @@ struct Actions {
     lon_mode: Option<LonMode>,
     position: Option<(RoverId, f64)>,
     fetch: bool,
+    animation: Option<rover::Settings>,
 }
 
 /// Réglages affichés.
 struct View<'a> {
     shortcut: &'a Shortcut,
     background: [u8; 3],
+    animation: rover::Settings,
     on_top: bool,
     lon_mode: LonMode,
     positions: &'a Positions,
@@ -116,6 +119,7 @@ impl MarsClockApp {
         let view = View {
             shortcut: &self.shortcut,
             background: self.background,
+            animation: self.animation,
             on_top: self.always_on_top,
             lon_mode: self.lon_mode,
             positions: &self.positions,
@@ -181,6 +185,9 @@ impl MarsClockApp {
         if let Some(on) = actions.on_top {
             self.always_on_top = on;
             ctx.send_viewport_cmd(ViewportCommand::WindowLevel(self.window_level()));
+        }
+        if let Some(animation) = actions.animation {
+            self.animation = animation;
         }
         if let Some(mode) = actions.lon_mode {
             self.lon_mode = mode;
@@ -298,6 +305,11 @@ fn contents(ui: &mut egui::Ui, st: &State, view: &View<'_>, act: &mut Actions) {
     ui.add_space(6.0);
     ui.separator();
     ui.add_space(6.0);
+    animation(ui, view.animation, act);
+
+    ui.add_space(6.0);
+    ui.separator();
+    ui.add_space(6.0);
     let request = update::request();
     let running = matches!(request, update::Request::Running);
     ui.horizontal(|ui| {
@@ -328,6 +340,39 @@ fn contents(ui: &mut egui::Ui, st: &State, view: &View<'_>, act: &mut Actions) {
             update::Outcome::NoRelease => tx.no_release.to_string(),
             _ => tx.up_to_date.replace("{v}", env!("CARGO_PKG_VERSION")),
         }));
+    }
+}
+
+/// Rover qui passe dans le fond de l'horloge.
+fn animation(ui: &mut egui::Ui, now: rover::Settings, act: &mut Actions) {
+    let tx = tr();
+    let mut new = now;
+    ui.checkbox(&mut new.on, tx.anim);
+    ui.add_enabled_ui(new.on, |ui| {
+        ui.horizontal(|ui| {
+            ui.add_space(20.0);
+            ui.radio_value(&mut new.random, true, tx.anim_random);
+        });
+        ui.horizontal(|ui| {
+            ui.add_space(20.0);
+            ui.radio_value(&mut new.random, false, tx.anim_every);
+            let slider = egui::Slider::new(&mut new.minutes, 1..=60).suffix(" min");
+            // Choisir une période choisit aussi ce mode.
+            if ui.add(slider).changed() {
+                new.random = false;
+            }
+        });
+        ui.add_enabled_ui(!new.random, |ui| {
+            ui.horizontal(|ui| {
+                ui.add_space(42.0);
+                ui.label(tx.anim_base);
+                ui.radio_value(&mut new.base, Base::Local, tx.anim_local);
+                ui.radio_value(&mut new.base, Base::Lmst, tx.anim_lmst);
+            });
+        });
+    });
+    if new != now {
+        act.animation = Some(new);
     }
 }
 
@@ -416,4 +461,46 @@ fn palette(ui: &mut egui::Ui, background: &mut [u8; 3]) -> bool {
         ui.button(tx.close).clicked()
     })
     .inner
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn everything_fits_in_the_window() {
+        let _lock = crate::i18n::TEST_LOCK.lock();
+        let st = State { recording: false, refused: None, autostart: false, focus_in: 0, palette: None };
+        let shortcut = Shortcut::default();
+        let view = View {
+            shortcut: &shortcut,
+            background: theme::DEFAULT_BACKGROUND,
+            animation: rover::Settings::default(),
+            on_top: true,
+            lon_mode: LonMode::Current,
+            positions: &position::LAST_KNOWN,
+            positions_error: None,
+        };
+        for lang in crate::i18n::Lang::ALL {
+            crate::i18n::set(lang);
+            let ctx = egui::Context::default();
+            let mut used = egui::Vec2::ZERO;
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE.into())),
+                    ..Default::default()
+                };
+                let _ = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().frame(egui::Frame::none().inner_margin(18.0)).show(ctx, |ui| {
+                        let place = ui.scope(|ui| contents(ui, &st, &view, &mut Actions::default()));
+                        used = place.response.rect.max.to_vec2() + egui::Vec2::splat(18.0);
+                    });
+                });
+            }
+            println!("réglages {lang:?} {used}");
+            // Une ligne de plus peut s'ajouter sous la version.
+            assert!(used.x <= SIZE[0] + 0.5 && used.y + 20.0 <= SIZE[1], "{lang:?} {used}");
+        }
+        crate::i18n::set(crate::i18n::Lang::ALL[0]);
+    }
 }

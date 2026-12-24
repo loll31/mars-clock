@@ -11,9 +11,9 @@ de notification (icône de planète orange, à côté de l'horloge Windows). Éc
 fonctionne sous **Windows 10/11**, **macOS** (Tahoe et suivants, Intel ou
 Apple Silicon) et **Linux** (PC 64 bits).
 
-Toutes les 3 à 7 minutes, une silhouette du rover choisi traverse le fond de
-l'horloge, derrière les textes, et s'arrête le temps de quelques tirs laser
-(ChemCam ou SuperCam) sur une roche.
+De temps en temps, une silhouette du rover choisi traverse le fond de l'horloge,
+derrière les textes, et s'arrête pour tirer au laser (ChemCam ou SuperCam) ; voir
+[Animation](#animation).
 
 ## Utilisation
 
@@ -55,6 +55,7 @@ La fenêtre « Réglages… » (menu de l'icône) permet de :
 - choisir la longitude utilisée pour l'heure LMST (voir ci-dessous) ;
 - choisir la couleur du fond de l'horloge dans une palette (les textes deviennent
   foncés sur un fond clair) ;
+- régler ou arrêter l'animation du rover (voir ci-dessous) ;
 - garder l'horloge au premier plan ;
 - la lancer à l'ouverture de session ;
 - rechercher une mise à jour.
@@ -77,6 +78,18 @@ Les positions viennent des cartes publiques de suivi des missions
 est choisie, elles sont relues au lancement puis toutes les 24 heures ; une
 longitude saisie à la main n'est remplacée que si l'on clique sur le bouton. Sans
 connexion, les dernières valeurs connues sont conservées.
+
+### Animation
+
+- **Au hasard** (par défaut) : le rover passe toutes les 3 à 7 minutes et tire sur
+  une roche.
+- **Toutes les 1 à 60 minutes**, comptées depuis minuit en heure locale ou en heure
+  LMST du rover : il tire sur les chiffres qui changent. Le « 59 » brûle et disparaît
+  à l'instant où « 00 » s'affiche ; au changement d'heure, les minutes brûlent aussi.
+
+Si l'heure affichée n'est pas celle qui règle les passages, il vise l'heure UTC du
+coin (passages réglés sur l'heure locale, horloge en LMST) ou une roche (réglés sur
+LMST, horloge en heure terrestre).
 
 ### Convertir une heure
 

@@ -209,7 +209,9 @@ struct MarsClockApp {
     /// Premier affichage déjà traité (non persisté).
     #[serde(skip)]
     sized: bool,
-    /// Passages du rover dans le fond de l'horloge.
+    /// Réglages du rover qui passe dans le fond de l'horloge.
+    animation: rover::Settings,
+    /// Passages du rover.
     #[serde(skip)]
     passes: rover::Passes,
     /// Enregistrement du raccourci global ; `None` si le système le refuse.
@@ -268,6 +270,7 @@ impl Default for MarsClockApp {
             background: theme::DEFAULT_BACKGROUND,
             zoom: 1.0,
             sized: false,
+            animation: rover::Settings::default(),
             passes: rover::Passes::default(),
             hotkey: None,
             settings: None,
@@ -1654,15 +1657,28 @@ impl eframe::App for MarsClockApp {
             .stroke(Stroke::new(z, colors.border))
             .inner_margin(Margin::symmetric(16.0 * z, 12.0 * z));
 
+        // Même instant que l'heure affichée : le tir tombe juste au changement.
+        let offset = chrono::Local::now().offset().local_minus_utc();
+        let local = (unix + f64::from(offset)).rem_euclid(86400.0);
+        let target = self.animation.target(self.view == View::Rover);
+        let pass = self
+            .passes
+            .time(&self.animation, unix, local, mt.lmst_hours * 3600.0)
+            .map(|t| (t, target));
+
         egui::CentralPanel::default().frame(card).show(ctx, |ui| {
             let spacing = ui.spacing_mut();
             spacing.item_spacing *= z;
             spacing.interact_size *= z;
             // Le rover d'abord : les textes passent devant lui.
             let area = ui.max_rect().expand2(egui::vec2(16.0, 12.0) * z);
-            if self.passes.paint(ui.painter(), area, z, self.rover, &colors) {
+            let pen = rover::Pen::new(ui.painter(), area, z);
+            if let Some((t, target)) = pass {
+                rover::draw(&pen, t, target, self.rover, &colors);
                 ctx.request_repaint_after(rover::FRAME);
             }
+            // Place des chiffres brûlés par le laser.
+            let mut burnt = None;
             // Contenu selon la vue : (titre, lieu, coin droit, étiquette, heure).
             let utc_hm = format!("UTC {}", utc.format("%H:%M"));
             let (title, place, corner, tag, time) = match self.view {
@@ -1711,7 +1727,12 @@ impl eframe::App for MarsClockApp {
                 );
                 ui.label(RichText::new(format!("|  {place}")).size(12.0 * z).color(colors.dim));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new(corner).size(12.0 * z).color(colors.faint));
+                    let font = FontId::proportional(12.0 * z);
+                    let mut job = egui::text::LayoutJob::default();
+                    let pass = pass.filter(|p| p.1 == rover::Target::Corner);
+                    let burn = rover::Burn::append(&mut job, &corner, font, colors.faint, pass, &colors);
+                    let rect = ui.label(job).rect;
+                    burnt = burnt.or(burn.place(ui.painter(), rect));
                 });
             });
 
@@ -1726,13 +1747,14 @@ impl eframe::App for MarsClockApp {
                     0.0,
                     egui::TextFormat::simple(font.clone(), colors.accent),
                 );
-                job.append(
-                    &time,
-                    0.0,
-                    egui::TextFormat::simple(font, colors.time),
-                );
-                ui.add(egui::Label::new(job).extend());
+                let pass = pass.filter(|p| p.1 == rover::Target::Time);
+                let burn = rover::Burn::append(&mut job, &time, font, colors.time, pass, &colors);
+                let rect = ui.add(egui::Label::new(job).extend()).rect;
+                burnt = burnt.or(burn.place(ui.painter(), rect));
             });
+            if let (Some((t, _)), Some(digits)) = (pass, burnt) {
+                rover::draw_burn(&pen, t, digits, self.rover, &colors);
+            }
 
             // Zone interactive sur toute la carte : déplacement + clic droit.
             // Déclarée après le contenu pour passer au-dessus des textes.
