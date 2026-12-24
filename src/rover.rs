@@ -2,7 +2,8 @@
 //! textes : il arrive, s'arrête, tire au laser (ChemCam ou SuperCam), puis repart.
 //!
 //! Au hasard, il analyse une roche. À intervalle régulier, il brûle les chiffres
-//! qui changent : le « 59 » disparaît sous le tir juste avant « 00 ».
+//! qui changent : le « 59 » disparaît sous le tir juste avant « 00 ». L'alarme
+//! fait de même une fois par jour, à l'heure choisie.
 //!
 //! Tous les temps sont comptés, en secondes terrestres, à partir de cet instant.
 //! Les distances sont en points, à zoom 1 ; x part du bord gauche de l'horloge,
@@ -11,6 +12,7 @@
 use crate::theme::{mix, Theme};
 use crate::RoverId;
 use eframe::egui::{text::LayoutJob, vec2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, TextFormat};
+use std::sync::Mutex;
 use std::time::Duration;
 
 /// Attente avant le premier passage au hasard, puis entre deux (bornes).
@@ -31,10 +33,13 @@ const HALT: f32 = 2.5;
 const LEAD: f32 = HALT + (STOP - START) / SPEED;
 const TAIL: f32 = HALT + (END - STOP) / SPEED;
 
-/// Tirs sur la roche : début, durée et nombre.
-const SHOTS_FROM: f32 = -1.3;
-const SHOT: f32 = 0.5;
-const SHOTS: usize = 5;
+/// Cadence des tirs : trois par seconde, comme SuperCam dans l'enregistrement.
+const SHOT: f32 = 1.0 / 3.0;
+/// Tirs sur la roche, puis sur les chiffres ; les deux commencent à `-BURN`.
+const SHOTS: usize = 6;
+const DIGIT_SHOTS: usize = 3;
+/// Avance pour réveiller la sortie audio : rover arrêté, et son pas encore fini.
+const WARM_UP: f32 = 0.8;
 const ROCK: f32 = STOP + 62.0;
 /// Le tir sur les chiffres dure le temps du « 59 » ; les nouveaux refroidissent.
 const BURN: f32 = 1.0;
@@ -56,6 +61,53 @@ pub enum Base {
     Local,
     /// Heure LMST du rover choisi.
     Lmst,
+    Utc,
+}
+
+/// Heures à un même instant : secondes Unix, et secondes depuis minuit.
+#[derive(Clone, Copy, Default)]
+pub struct Clocks {
+    pub unix: f64,
+    pub local: f64,
+    pub lmst: f64,
+}
+
+impl Clocks {
+    /// Secondes depuis minuit dans l'heure `base`, et leur durée en secondes terrestres.
+    fn of(&self, base: Base) -> (f64, f64) {
+        match base {
+            Base::Local => (self.local, 1.0),
+            Base::Lmst => (self.lmst, MARS_SECOND),
+            Base::Utc => (self.unix.rem_euclid(86400.0), 1.0),
+        }
+    }
+}
+
+/// Tir quotidien à heure fixe.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Alarm {
+    pub on: bool,
+    pub hour: u32,
+    pub minute: u32,
+    /// LMST ou UTC.
+    pub base: Base,
+    pub sound: bool,
+}
+
+impl Default for Alarm {
+    fn default() -> Self {
+        Self { on: false, hour: 12, minute: 0, base: Base::Lmst, sound: true }
+    }
+}
+
+impl Alarm {
+    /// Temps par rapport au tir le plus proche, négatif avant.
+    fn time(&self, now: &Clocks) -> Option<f64> {
+        let (secs, rate) = now.of(self.base);
+        let at = f64::from(self.hour * 3600 + self.minute * 60);
+        self.on.then(|| ((secs - at + 43200.0).rem_euclid(86400.0) - 43200.0) * rate)
+    }
 }
 
 /// Réglages de l'animation.
@@ -68,11 +120,15 @@ pub struct Settings {
     /// De 1 à 60, comptées depuis minuit dans l'heure `base`.
     pub minutes: u32,
     pub base: Base,
+    /// Bruit du laser pendant ces passages.
+    pub sound: bool,
+    /// Indépendante des passages.
+    pub alarm: Alarm,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { on: true, random: true, minutes: 5, base: Base::Lmst }
+        Self { on: true, random: true, minutes: 5, base: Base::Lmst, sound: false, alarm: Alarm::default() }
     }
 }
 
@@ -86,16 +142,33 @@ pub enum Target {
     Corner,
 }
 
-impl Settings {
-    /// Ce qui change à l'écran à l'instant du tir ; la roche si rien ne change.
-    pub fn target(&self, lmst_shown: bool) -> Target {
-        match (self.random, self.base, lmst_shown) {
-            (false, Base::Lmst, true) | (false, Base::Local, false) => Target::Time,
-            // Les minutes changent en même temps en heure locale et en UTC.
-            (false, Base::Local, true) => Target::Corner,
-            _ => Target::Rock,
-        }
+/// Ce qui change à l'écran quand la minute change dans l'heure `base` ; la roche
+/// si rien ne change.
+fn target(base: Base, lmst_shown: bool) -> Target {
+    match (base, lmst_shown) {
+        (Base::Lmst, true) | (Base::Local | Base::Utc, false) => Target::Time,
+        // Les minutes changent en même temps en heure locale et en UTC.
+        (Base::Local | Base::Utc, true) => Target::Corner,
+        (Base::Lmst, false) => Target::Rock,
     }
+}
+
+/// Bruit à lancer, avec son nombre de tirs.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Cue {
+    /// Bientôt : réveille la sortie audio, en silence.
+    Prepare(usize),
+    Fire(usize),
+}
+
+/// Passage en cours.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Pass {
+    /// Temps par rapport au tir, négatif avant.
+    pub t: f32,
+    pub target: Target,
+    /// Bruit à lancer à cette image.
+    pub cue: Option<Cue>,
 }
 
 /// Suivi des passages.
@@ -103,12 +176,45 @@ impl Settings {
 pub struct Passes {
     /// Prochain tir au hasard (secondes Unix).
     next: Option<f64>,
+    /// Temps du passage à l'image précédente.
+    last: Option<f32>,
 }
 
 impl Passes {
-    /// Temps par rapport au tir du passage en cours, négatif avant ; `None` si
-    /// aucun rover ne passe. `local` et `lmst` : secondes depuis minuit.
-    pub fn time(&mut self, settings: &Settings, unix: f64, local: f64, lmst: f64) -> Option<f32> {
+    /// Passage en cours ; `lmst_shown` : l'horloge affiche l'heure du rover.
+    pub fn at(&mut self, settings: &Settings, now: &Clocks, lmst_shown: bool) -> Option<Pass> {
+        let alarm = settings.alarm.time(now);
+        // Un seul rover à la fois : l'alarme remplace les passages qui la gêneraient.
+        let gap = |t: f32| alarm.map_or(f64::INFINITY, |a| (a - f64::from(t)).abs());
+        let regular = self.time(settings, now);
+        let ringing = alarm.map(|a| a as f32).filter(|a| (-LEAD..TAIL).contains(a));
+        let current = if let Some(t) = ringing {
+            // Les deux au même instant : le son de l'un ou de l'autre.
+            let both = settings.sound && regular.is_some_and(|r| gap(r) < 0.5);
+            Some((t, target(settings.alarm.base, lmst_shown), settings.alarm.sound || both))
+        } else {
+            let target = if settings.random { Target::Rock } else { target(settings.base, lmst_shown) };
+            regular.filter(|&t| gap(t) > f64::from(LEAD + TAIL)).map(|t| (t, target, settings.sound))
+        };
+        let last = std::mem::replace(&mut self.last, current.map(|c| c.0));
+        current.map(|(t, target, sound)| {
+            // Première image après `at` ; trop tard, le son serait décalé.
+            let reached = |at: f32| last.is_some_and(|l| l < at) && (at..at + SHOT).contains(&t);
+            let shots = if target == Target::Rock { SHOTS } else { DIGIT_SHOTS };
+            let cue = if !sound {
+                None
+            } else if reached(-BURN) {
+                Some(Cue::Fire(shots))
+            } else {
+                reached(-BURN - WARM_UP).then_some(Cue::Prepare(shots))
+            };
+            Pass { t, target, cue }
+        })
+    }
+
+    /// Temps par rapport au tir du passage en cours, au hasard ou à intervalle
+    /// régulier, négatif avant ; `None` si aucun rover ne passe.
+    fn time(&mut self, settings: &Settings, now: &Clocks) -> Option<f32> {
         if !settings.on || !settings.random {
             self.next = None;
         }
@@ -116,6 +222,7 @@ impl Passes {
             return None;
         }
         let t = if settings.random {
+            let unix = now.unix;
             let next = *self.next.get_or_insert(unix + FIRST + f64::from(LEAD));
             let t = (unix - next) as f32;
             // Passé, ou horloge du système reculée.
@@ -125,14 +232,48 @@ impl Passes {
             }
             t
         } else {
-            let (now, rate) = match settings.base {
-                Base::Local => (local, 1.0),
-                Base::Lmst => (lmst, MARS_SECOND),
-            };
-            around_tick(now, settings.minutes, rate)
+            let (secs, rate) = now.of(settings.base);
+            around_tick(secs, settings.minutes, rate)
         };
         (-LEAD..TAIL).contains(&t).then_some(t)
     }
+}
+
+/// Entrée en scène du rover pour l'alarme : un instant (secondes Unix) et le
+/// temps entre deux alarmes.
+static ALARM: Mutex<Option<(f64, f64)>> = Mutex::new(None);
+
+/// Tient à jour l'heure de l'alarme pour `watch`.
+pub fn schedule(settings: &Settings, now: &Clocks) {
+    let next = settings.alarm.time(now).map(|t| {
+        let (_, rate) = now.of(settings.alarm.base);
+        (now.unix - t - f64::from(LEAD), 86400.0 * rate)
+    });
+    *ALARM.lock().unwrap() = next;
+}
+
+/// Le rover de l'alarme est-il en route, avant le tir ?
+fn coming((start, period): (f64, f64), unix: f64) -> bool {
+    (unix - start).rem_euclid(period) < f64::from(LEAD)
+}
+
+/// Appelle `show` quand le rover de l'alarme entre en scène. Horloge cachée,
+/// egui ne dessine plus : rien d'autre ne surveillerait l'heure.
+pub fn watch(show: impl Fn() + Send + 'static) {
+    std::thread::spawn(move || {
+        // Une fois par alarme : l'horloge peut être recachée entre-temps.
+        let mut was = false;
+        loop {
+            std::thread::sleep(Duration::from_millis(500));
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+            let unix = now.map_or(0.0, |t| t.as_secs_f64());
+            let is = ALARM.lock().unwrap().is_some_and(|alarm| coming(alarm, unix));
+            if is && !was {
+                show();
+            }
+            was = is;
+        }
+    });
 }
 
 /// Temps par rapport au multiple de `minutes` le plus proche du passage :
@@ -173,7 +314,7 @@ fn pose(t: f32) -> Pose {
     } else {
         STOP + (t - HALT) * SPEED
     };
-    let shot = (t - SHOTS_FROM) / SHOT;
+    let shot = (t + BURN) / SHOT;
     let shot = if shot >= 0.0 && shot < SHOTS as f32 {
         // Bref éclat au début de chaque tir.
         (1.0 - shot.fract() * 2.0).max(0.0)
@@ -339,7 +480,8 @@ pub fn draw_burn(pen: &Pen, t: f32, digits: Rect, rover: RoverId, colors: &Theme
     let burn = (1.0 + t / BURN).clamp(0.0, 1.0);
     let hit = Pos2::new(digits.left() + burn * digits.width(), digits.center().y);
     if t < 0.0 {
-        let power = 0.8 + 0.2 * (t * 70.0).sin();
+        // Un éclat par tir, en même temps que le bruit.
+        let power = 1.0 - 0.7 * ((t + BURN) / SHOT).fract();
         let z = pen.zoom;
         pen.painter.line_segment([from, hit], Stroke::new(3.0 * z, hot.gamma_multiply(0.25 * power)));
         pen.painter.line_segment([from, hit], Stroke::new(1.2 * z, hot.gamma_multiply(power)));
@@ -427,7 +569,16 @@ mod tests {
     }
 
     fn regular(minutes: u32, base: Base) -> Settings {
-        Settings { on: true, random: false, minutes, base }
+        Settings { random: false, minutes, base, ..Settings::default() }
+    }
+
+    fn unix(unix: f64) -> Clocks {
+        Clocks { unix, ..Clocks::default() }
+    }
+
+    /// Même heure partout.
+    fn all(secs: f64) -> Clocks {
+        Clocks { unix: secs, local: secs, lmst: secs }
     }
 
     #[test]
@@ -451,6 +602,8 @@ mod tests {
         let shots = poses.windows(2).filter(|p| p[0].shot == 0.0 && p[1].shot > 0.0).count();
         assert_eq!(shots, SHOTS);
         assert!(BURN < HALT && COOL < HALT);
+        assert!((DIGIT_SHOTS as f32 * SHOT - BURN).abs() < 1e-6);
+        assert!(BURN + WARM_UP < HALT && WARM_UP < DIGIT_SHOTS as f32 * SHOT);
     }
 
     #[test]
@@ -461,20 +614,20 @@ mod tests {
         let (mut passes, settings) = (Passes::default(), Settings::default());
         // Une journée, à quatre images par seconde.
         let shown: Vec<bool> =
-            (0..345_600).map(|i| passes.time(&settings, 1e9 + f64::from(i) / 4.0, 0.0, 0.0).is_some()).collect();
+            (0..345_600).map(|i| passes.time(&settings, &unix(1e9 + f64::from(i) / 4.0)).is_some()).collect();
         let count = shown.windows(2).filter(|w| !w[0] && w[1]).count();
         assert!((190..430).contains(&count), "{count}");
         // Arrêtée, ou l'horloge du système recule.
-        assert_eq!(passes.time(&Settings { on: false, ..settings }, 1e9, 0.0, 0.0), None);
+        assert_eq!(passes.time(&Settings { on: false, ..settings }, &unix(1e9)), None);
         passes.next = Some(2e9);
-        passes.time(&settings, 1e9, 0.0, 0.0);
+        passes.time(&settings, &unix(1e9));
         assert!(passes.next.unwrap() < 1e9 + 500.0);
     }
 
     #[test]
     fn regular_passes_shoot_on_time() {
         let mut passes = Passes::default();
-        let mut at = |minutes, base, secs: f64| passes.time(&regular(minutes, base), 0.0, secs, secs);
+        let mut at = |minutes, base, secs: f64| passes.time(&regular(minutes, base), &all(secs));
         // 12:05:00 : tir ; avant, le temps qui reste.
         let noon5 = 12.0 * 3600.0 + 300.0;
         assert_eq!(at(5, Base::Local, noon5), Some(0.0));
@@ -496,11 +649,109 @@ mod tests {
 
     #[test]
     fn target_is_what_changes() {
-        assert_eq!(regular(1, Base::Lmst).target(true), Target::Time);
-        assert_eq!(regular(1, Base::Lmst).target(false), Target::Rock);
-        assert_eq!(regular(1, Base::Local).target(true), Target::Corner);
-        assert_eq!(regular(1, Base::Local).target(false), Target::Time);
-        assert_eq!(Settings::default().target(true), Target::Rock);
+        assert_eq!(target(Base::Lmst, true), Target::Time);
+        assert_eq!(target(Base::Lmst, false), Target::Rock);
+        assert_eq!(target(Base::Local, true), Target::Corner);
+        assert_eq!(target(Base::Utc, true), Target::Corner);
+        assert_eq!(target(Base::Utc, false), Target::Time);
+    }
+
+    fn alarm(hour: u32, minute: u32, base: Base) -> Alarm {
+        Alarm { on: true, hour, minute, base, sound: true }
+    }
+
+    #[test]
+    fn alarm_shoots_once_a_day_on_time() {
+        // Sans les autres passages.
+        let settings = Settings { on: false, alarm: alarm(14, 30, Base::Utc), ..Settings::default() };
+        let mut passes = Passes::default();
+        let at = 14.5 * 3600.0;
+        let mut t = |secs| passes.at(&settings, &all(secs), false).map(|p| p.t);
+        assert_eq!((t(at), t(at - 1.0), t(at + 86400.0), t(at + 3600.0)), (Some(0.0), Some(-1.0), Some(0.0), None));
+        // Juste avant et après minuit.
+        let night = alarm(0, 0, Base::Lmst);
+        assert!((night.time(&all(86399.0)).unwrap() + MARS_SECOND).abs() < 1e-6);
+        assert!((night.time(&all(1.0)).unwrap() - MARS_SECOND).abs() < 1e-6);
+        assert_eq!(Alarm { on: false, ..night }.time(&all(1.0)), None);
+    }
+
+    /// Bruits entendus de `from` à `to`, à 30 images par seconde.
+    fn heard(settings: &Settings, from: f64, to: f64) -> Vec<(f64, usize)> {
+        let mut passes = Passes::default();
+        let frames = ((to - from) * 30.0) as u32;
+        (0..frames)
+            .map(|i| from + f64::from(i) / 30.0)
+            .filter_map(|t| match passes.at(settings, &all(t), true)?.cue? {
+                Cue::Fire(shots) => Some((t, shots)),
+                Cue::Prepare(_) => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn sound_starts_with_the_laser() {
+        let noon = 43200.0;
+        let quiet = regular(5, Base::Local);
+        assert_eq!(heard(&quiet, noon - 60.0, noon + 600.0), []);
+        let loud = Settings { sound: true, ..quiet };
+        let sounds = heard(&loud, noon - 60.0, noon + 590.0);
+        assert_eq!(sounds.len(), 2);
+        for ((t, shots), tick) in sounds.iter().zip([noon, noon + 300.0]) {
+            assert!((0.0..0.04).contains(&(t - (tick - 1.0))) && *shots == DIGIT_SHOTS);
+        }
+        // Au hasard : la roche, avec tous les tirs.
+        let random = Settings { sound: true, ..Settings::default() };
+        assert_eq!(heard(&random, noon, noon + 60.0).iter().map(|s| s.1).collect::<Vec<_>>(), [SHOTS]);
+    }
+
+    #[test]
+    fn alarm_and_passes_have_their_own_sound() {
+        let noon = 43200.0;
+        let at = |settings: Settings| heard(&settings, noon - 90.0, noon + 390.0).len();
+        let both = Settings { alarm: alarm(12, 0, Base::Utc), ..regular(5, Base::Local) };
+        let silent = Alarm { sound: false, ..both.alarm };
+        assert_eq!(at(both), 1); // alarme seule
+        assert_eq!(at(Settings { sound: true, ..both }), 2); // et 12:05, une fois chacun
+        assert_eq!(at(Settings { sound: true, alarm: silent, ..both }), 2);
+        assert_eq!(at(Settings { alarm: silent, ..both }), 0);
+    }
+
+    /// Une alarme qui tombe pendant un passage le remplace : le rover ne saute pas.
+    #[test]
+    fn only_one_rover_at_a_time() {
+        let noon = 43200.0;
+        // L'heure LMST a ici 20 s d'avance.
+        let settings = Settings { alarm: alarm(12, 0, Base::Lmst), ..regular(1, Base::Local) };
+        let mut passes = Passes::default();
+        let mut starts = 0;
+        let mut last: Option<f32> = None;
+        for i in 0..7200 {
+            let secs = noon - 120.0 + f64::from(i) / 30.0;
+            let now = Clocks { lmst: secs + 20.0, ..all(secs) };
+            let t = passes.at(&settings, &now, true).map(|p| p.t);
+            if let (Some(a), Some(b)) = (last, t) {
+                assert!((0.0..0.1).contains(&(b - a)), "{a} {b}");
+            }
+            starts += u32::from(last.is_none() && t.is_some());
+            last = t;
+        }
+        // Quatre passages, à −120, −60, 60 et 120 s, et l’alarme à la place de celui de midi.
+        assert_eq!(starts, 5);
+    }
+
+    #[test]
+    fn hidden_clock_wakes_for_the_alarm() {
+        let settings = Settings { alarm: alarm(12, 0, Base::Utc), ..Settings::default() };
+        schedule(&settings, &all(3600.0));
+        let next = ALARM.lock().unwrap().unwrap();
+        for day in [0.0, 86400.0, 5.0 * 86400.0] {
+            let noon = 43200.0 + day;
+            assert!(!coming(next, noon - f64::from(LEAD) - 1.0));
+            assert!(coming(next, noon - f64::from(LEAD) + 1.0) && coming(next, noon - 1.0));
+            assert!(!coming(next, noon + 1.0));
+        }
+        schedule(&Settings::default(), &all(3600.0));
+        assert!(ALARM.lock().unwrap().is_none());
     }
 
     #[test]

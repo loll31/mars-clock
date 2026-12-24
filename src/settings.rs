@@ -1,16 +1,16 @@
 //! Fenêtre des réglages : raccourci global, longitude de l'heure LMST, couleur du
-//! fond, animation, premier plan, lancement à l'ouverture de session et mises à jour.
+//! fond, animation, alarme, premier plan, lancement à l'ouverture de session et mises à jour.
 
 use crate::hotkey::Shortcut;
 use crate::i18n::tr;
 use crate::theme::{self, ACCENT, DIM};
 use crate::position::{self, LonMode, Position, Positions};
 use crate::rover::{self, Base};
-use crate::{autostart, update, window, MarsClockApp, RoverId};
+use crate::{autostart, sound, update, window, MarsClockApp, RoverId};
 use eframe::egui::color_picker::{color_picker_color32, Alpha};
 use eframe::egui::{self, Key, RichText, ViewportCommand};
 
-const SIZE: [f32; 2] = [460.0, 555.0];
+const SIZE: [f32; 2] = [460.0, 630.0];
 const PALETTE_SIZE: [f32; 2] = [300.0, 445.0];
 
 pub struct State {
@@ -343,7 +343,7 @@ fn contents(ui: &mut egui::Ui, st: &State, view: &View<'_>, act: &mut Actions) {
     }
 }
 
-/// Rover qui passe dans le fond de l'horloge.
+/// Rover qui passe dans le fond de l'horloge, et alarme.
 fn animation(ui: &mut egui::Ui, now: rover::Settings, act: &mut Actions) {
     let tx = tr();
     let mut new = now;
@@ -370,10 +370,41 @@ fn animation(ui: &mut egui::Ui, now: rover::Settings, act: &mut Actions) {
                 ui.radio_value(&mut new.base, Base::Lmst, tx.anim_lmst);
             });
         });
+        laser_sound(ui, &mut new.sound);
     });
+    ui.add_space(4.0);
+    let alarm = &mut new.alarm;
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut alarm.on, tx.alarm);
+        ui.add_enabled_ui(alarm.on, |ui| {
+            two_digits(ui, &mut alarm.hour, 23);
+            ui.label(":");
+            two_digits(ui, &mut alarm.minute, 59);
+            ui.radio_value(&mut alarm.base, Base::Lmst, "LMST");
+            ui.radio_value(&mut alarm.base, Base::Utc, "UTC");
+        });
+    });
+    ui.add_enabled_ui(alarm.on, |ui| laser_sound(ui, &mut alarm.sound));
     if new != now {
         act.animation = Some(new);
     }
+}
+
+/// Bruit du laser, avec un bouton pour l'écouter.
+fn laser_sound(ui: &mut egui::Ui, on: &mut bool) {
+    ui.horizontal(|ui| {
+        ui.add_space(20.0);
+        ui.checkbox(on, tr().sound);
+        if ui.small_button(tr().sound_listen).clicked() {
+            sound::laser(3);
+        }
+    });
+}
+
+/// Nombre à deux chiffres : à glisser, ou cliquer pour le taper.
+fn two_digits(ui: &mut egui::Ui, n: &mut u32, max: u32) {
+    let field = egui::DragValue::new(n).range(0..=max).speed(0.1);
+    ui.add(field.custom_formatter(|n, _| format!("{n:02}")));
 }
 
 /// Longitude utilisée pour l'heure LMST.

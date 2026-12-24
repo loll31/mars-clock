@@ -55,7 +55,7 @@ La fenêtre « Réglages… » (menu de l'icône) permet de :
 - choisir la longitude utilisée pour l'heure LMST (voir ci-dessous) ;
 - choisir la couleur du fond de l'horloge dans une palette (les textes deviennent
   foncés sur un fond clair) ;
-- régler ou arrêter l'animation du rover (voir ci-dessous) ;
+- régler ou arrêter l'animation du rover, son alarme et son bruit (voir ci-dessous) ;
 - garder l'horloge au premier plan ;
 - la lancer à l'ouverture de session ;
 - rechercher une mise à jour.
@@ -87,8 +87,16 @@ connexion, les dernières valeurs connues sont conservées.
   LMST du rover : il tire sur les chiffres qui changent. Le « 59 » brûle et disparaît
   à l'instant où « 00 » s'affiche ; au changement d'heure, les minutes brûlent aussi.
 
-Si l'heure affichée n'est pas celle qui règle les passages, il vise l'heure UTC du
-coin (passages réglés sur l'heure locale, horloge en LMST) ou une roche (réglés sur
+- **Alarme** : un tir chaque jour (ou chaque sol) à l'heure choisie, en LMST du rover
+  affiché ou en UTC, avec ou sans les passages ci-dessus. Si l'horloge est cachée,
+  elle réapparaît une dizaine de secondes avant. L'application doit être lancée et
+  l'ordinateur éveillé.
+- **Son du laser** : au choix pour les passages, pour l'alarme ou les deux. C'est
+  l'enregistrement fait sur Mars par le microphone de SuperCam le 2 mars 2021. Sous
+  Linux, il faut `pw-play`, `paplay` ou `aplay`, présents sur la plupart des bureaux.
+
+Si l'heure affichée n'est pas celle qui règle le tir, il vise l'heure UTC du
+coin (tir réglé sur l'heure locale ou UTC, horloge en LMST) ou une roche (réglé sur
 LMST, horloge en heure terrestre).
 
 ### Convertir une heure
@@ -274,13 +282,16 @@ intercalaire est ajoutée.
 - Paramètres d'atterrissage : NASA/JPL (missions MSL et Mars 2020)
 - Horloges LMST des missions : noyaux SPICE NAIF `msl_lmst_ops120808_v1.tsc` et `m2020_lmst_ops210303_v1.tsc`
 - Positions des rovers : https://mars.nasa.gov/mmgis-maps/ (NASA/JPL)
+- Bruit du laser de SuperCam : https://science.nasa.gov/resource/first-acoustic-recording-of-laser-shots-on-mars
+  (NASA/JPL-Caltech/LANL/CNES/CNRS/ISAE-Supaero), extrait de deux secondes, amplifié
 
 ## Licence
 
 Mars Clock est distribué sous [licence MIT](LICENSE), © 2026 Laurent JR.
 
 Les photos du dossier `versions/` ne sont pas couvertes par cette licence : elles
-restent la propriété de leurs auteurs (Chambeyron : © LJR).
+restent la propriété de leurs auteurs (Chambeyron : © LJR). Le son du dossier
+`sounds/` non plus : il vient de la NASA et de ses partenaires (voir Sources).
 
 Les bibliothèques et polices embarquées ont leurs propres licences, toutes
 compatibles avec cette distribution. Leurs avis, qui doivent accompagner chaque

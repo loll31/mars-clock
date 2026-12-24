@@ -19,6 +19,7 @@ mod linux;
 mod position;
 mod rover;
 mod settings;
+mod sound;
 mod theme;
 
 use chrono::{DateTime, Offset, Utc};
@@ -314,6 +315,12 @@ impl MarsClockApp {
         autostart::refresh();
         let ctx = cc.egui_ctx.clone();
         update::spawn_periodic(move || ctx.request_repaint());
+        let ctx = cc.egui_ctx.clone();
+        rover::watch(move || {
+            if !window::is_wanted() {
+                window::show_quietly(&ctx);
+            }
+        });
         app.commands = Some(rx);
         app
     }
@@ -702,6 +709,17 @@ mod window {
         ctx.request_repaint();
     }
 
+    /// Affiche l'horloge pour l'alarme, sans prendre le clavier.
+    pub fn show_quietly(ctx: &egui::Context) {
+        VISIBLE.store(true, Ordering::Relaxed);
+        #[cfg(windows)]
+        if let Some(&h) = HWND.get() {
+            super::win32::show_quietly(h);
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.request_repaint();
+    }
+
     pub fn hide(ctx: &egui::Context) {
         VISIBLE.store(false, Ordering::Relaxed);
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
@@ -912,6 +930,12 @@ mod win32 {
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);
         }
+    }
+
+    /// Affiche la fenêtre sans l'activer.
+    pub fn show_quietly(hwnd: isize) {
+        const SW_SHOWNA: i32 = 8;
+        unsafe { ShowWindow(hwnd, SW_SHOWNA) };
     }
 
     pub fn is_visible(hwnd: isize) -> bool {
@@ -1660,11 +1684,15 @@ impl eframe::App for MarsClockApp {
         // Même instant que l'heure affichée : le tir tombe juste au changement.
         let offset = chrono::Local::now().offset().local_minus_utc();
         let local = (unix + f64::from(offset)).rem_euclid(86400.0);
-        let target = self.animation.target(self.view == View::Rover);
-        let pass = self
-            .passes
-            .time(&self.animation, unix, local, mt.lmst_hours * 3600.0)
-            .map(|t| (t, target));
+        let clocks = rover::Clocks { unix, local, lmst: mt.lmst_hours * 3600.0 };
+        rover::schedule(&self.animation, &clocks);
+        let pass = self.passes.at(&self.animation, &clocks, self.view == View::Rover);
+        match pass.and_then(|p| p.cue) {
+            Some(rover::Cue::Prepare(shots)) => sound::prepare(shots),
+            Some(rover::Cue::Fire(shots)) => sound::laser(shots),
+            None => {}
+        }
+        let pass = pass.map(|p| (p.t, p.target));
 
         egui::CentralPanel::default().frame(card).show(ctx, |ui| {
             let spacing = ui.spacing_mut();

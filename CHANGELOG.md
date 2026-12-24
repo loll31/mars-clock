@@ -10,6 +10,10 @@ numéros de version selon le [versionnage sémantique](https://semver.org/lang/f
 - Le rover choisi traverse de temps en temps le fond de l'horloge et tire au laser :
   au hasard, sur une roche, ou toutes les 1 à 60 minutes (heure locale ou LMST), sur
   les chiffres qui changent. L'animation se règle ou s'arrête dans les réglages.
+- Alarme : le rover tire chaque jour à l'heure choisie, en LMST ou en UTC. L'horloge
+  cachée réapparaît pour l'occasion.
+- Bruit du laser de SuperCam enregistré sur Mars (NASA/JPL-Caltech/LANL/CNES/CNRS/
+  ISAE-Supaero), au choix pour les passages et pour l'alarme.
 
 ### Corrigé
 
