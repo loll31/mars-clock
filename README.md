@@ -11,6 +11,10 @@ de notification (icône de planète orange, à côté de l'horloge Windows). Éc
 fonctionne sous **Windows 10/11**, **macOS** (Tahoe et suivants, Intel ou
 Apple Silicon) et **Linux** (PC 64 bits).
 
+Toutes les 3 à 7 minutes, une silhouette du rover choisi traverse le fond de
+l'horloge, derrière les textes, et s'arrête le temps de quelques tirs laser
+(ChemCam ou SuperCam) sur une roche.
+
 ## Utilisation
 
 | Action | Effet |

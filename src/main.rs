@@ -17,6 +17,7 @@ mod icon;
 #[cfg(target_os = "linux")]
 mod linux;
 mod position;
+mod rover;
 mod settings;
 mod theme;
 
@@ -208,6 +209,9 @@ struct MarsClockApp {
     /// Premier affichage déjà traité (non persisté).
     #[serde(skip)]
     sized: bool,
+    /// Passages du rover dans le fond de l'horloge.
+    #[serde(skip)]
+    passes: rover::Passes,
     /// Enregistrement du raccourci global ; `None` si le système le refuse.
     #[serde(skip)]
     hotkey: Option<hotkey::Registrar>,
@@ -264,6 +268,7 @@ impl Default for MarsClockApp {
             background: theme::DEFAULT_BACKGROUND,
             zoom: 1.0,
             sized: false,
+            passes: rover::Passes::default(),
             hotkey: None,
             settings: None,
             about: None,
@@ -1653,6 +1658,11 @@ impl eframe::App for MarsClockApp {
             let spacing = ui.spacing_mut();
             spacing.item_spacing *= z;
             spacing.interact_size *= z;
+            // Le rover d'abord : les textes passent devant lui.
+            let area = ui.max_rect().expand2(egui::vec2(16.0, 12.0) * z);
+            if self.passes.paint(ui.painter(), area, z, self.rover, &colors) {
+                ctx.request_repaint_after(rover::FRAME);
+            }
             // Contenu selon la vue : (titre, lieu, coin droit, étiquette, heure).
             let utc_hm = format!("UTC {}", utc.format("%H:%M"));
             let (title, place, corner, tag, time) = match self.view {

@@ -82,10 +82,15 @@ impl Theme {
         }
     }
 
+    /// Fond légèrement teinté vers la couleur du texte, de 0 à 1.
+    pub fn shade(&self, t: f32) -> Color32 {
+        mix(self.background, self.time, t)
+    }
+
     /// Champs, boutons et listes d'une fenêtre aux couleurs de l'horloge.
     pub fn visuals(&self) -> Visuals {
         let mut v = Visuals::dark();
-        let fill = |t| mix(self.background, self.time, t);
+        let fill = |t| self.shade(t);
         v.panel_fill = self.background;
         v.window_fill = self.background;
         v.window_stroke = Stroke::new(1.0_f32, self.border);

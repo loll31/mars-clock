@@ -3,6 +3,13 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 numéros de version selon le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.3.0] « Chambeyron » — non publiée
+
+### Ajouté
+
+- De temps en temps, le rover choisi traverse le fond de l'horloge et s'arrête pour
+  analyser une roche au laser.
+
 ## [1.2.0] « Chambeyron » — 2026-12-24
 
 ### Ajouté
@@ -80,6 +87,7 @@ Première version publiée.
 - Lancement à l'ouverture de session (option).
 - Vérification des nouvelles versions sur GitHub.
 
+[1.3.0]: https://github.com/loll31/mars-clock/compare/v1.2.0...HEAD
 [1.2.0]: https://github.com/loll31/mars-clock/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/loll31/mars-clock/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/loll31/mars-clock/compare/v1.0.0...v1.0.1
