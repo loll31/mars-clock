@@ -21,6 +21,8 @@ numéros de version selon le [versionnage sémantique](https://semver.org/lang/f
 - + et − ne changent que la taille de l'horloge ; les autres fenêtres gardent la leur.
 - Menu : Langue se trouve juste avant Réglages.
 - « À propos » : le copyright (LJR) mène au dépôt GitHub.
+- macOS : les drapeaux du menu Langue restent affichés avec une application compilée
+  pour macOS 27.
 
 ## [1.1.0] « Chambeyron » — 2026-12-22
 

@@ -784,6 +784,7 @@ mod window {
 
 #[cfg(target_os = "macos")]
 mod macos {
+    use objc2::{msg_send, runtime::AnyObject, sel};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use std::ffi::c_void;
 
@@ -796,6 +797,33 @@ mod macos {
         match cc.window_handle().ok()?.as_raw() {
             RawWindowHandle::AppKit(h) => Some(h.ns_view.as_ptr() as usize),
             _ => None,
+        }
+    }
+
+    /// Garde visibles les images (drapeaux) du menu `ns_menu` et de ses sous-menus.
+    ///
+    /// Les applications compilées avec le SDK de macOS 27 n'affichent plus les
+    /// images des menus, sauf demande explicite pour chaque entrée.
+    ///
+    /// # Safety
+    /// `ns_menu` est un `NSMenu` valide ; à appeler sur le fil principal.
+    pub unsafe fn show_menu_images(ns_menu: *mut c_void) {
+        const VISIBLE: isize = 1; // NSMenuItemImageVisibilityVisible
+        let menu: *mut AnyObject = ns_menu.cast();
+        let count: isize = msg_send![menu, numberOfItems];
+        for i in 0..count {
+            let item: *mut AnyObject = msg_send![menu, itemAtIndex: i];
+            // Absent avant macOS 27, où les images sont toujours affichées.
+            let sel = sel!(setPreferredImageVisibility:);
+            let known: bool = msg_send![item, respondsToSelector: sel];
+            if !known {
+                return;
+            }
+            let _: () = msg_send![item, setPreferredImageVisibility: VISIBLE];
+            let submenu: *mut AnyObject = msg_send![item, submenu];
+            if !submenu.is_null() {
+                show_menu_images(submenu.cast());
+            }
         }
     }
 
@@ -1167,6 +1195,13 @@ mod tray {
             &PredefinedMenuItem::separator(),
             &quit,
         ])?;
+
+        #[cfg(target_os = "macos")]
+        {
+            use tray_icon::menu::ContextMenu;
+            // SAFETY : menu créé ci-dessus, sur le fil principal.
+            unsafe { super::macos::show_menu_images(menu.ns_menu()) };
+        }
 
         let rover_ids: Vec<_> = rovers.iter().map(|(r, i)| (i.id().clone(), *r)).collect();
         let lang_ids: Vec<_> = langs.iter().map(|(l, i)| (i.id().clone(), *l)).collect();
