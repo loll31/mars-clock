@@ -17,7 +17,9 @@ mod icon;
 #[cfg(target_os = "linux")]
 mod linux;
 mod position;
+mod rover;
 mod settings;
+mod sound;
 mod theme;
 
 use chrono::{DateTime, Offset, Utc};
@@ -208,6 +210,11 @@ struct MarsClockApp {
     /// Premier affichage déjà traité (non persisté).
     #[serde(skip)]
     sized: bool,
+    /// Réglages du rover qui passe dans le fond de l'horloge.
+    animation: rover::Settings,
+    /// Passages du rover.
+    #[serde(skip)]
+    passes: rover::Passes,
     /// Enregistrement du raccourci global ; `None` si le système le refuse.
     #[serde(skip)]
     hotkey: Option<hotkey::Registrar>,
@@ -264,6 +271,8 @@ impl Default for MarsClockApp {
             background: theme::DEFAULT_BACKGROUND,
             zoom: 1.0,
             sized: false,
+            animation: rover::Settings::default(),
+            passes: rover::Passes::default(),
             hotkey: None,
             settings: None,
             about: None,
@@ -306,6 +315,12 @@ impl MarsClockApp {
         autostart::refresh();
         let ctx = cc.egui_ctx.clone();
         update::spawn_periodic(move || ctx.request_repaint());
+        let ctx = cc.egui_ctx.clone();
+        rover::watch(move |hourly| {
+            if !window::is_wanted() {
+                window::show_quietly(&ctx, hourly);
+            }
+        });
         app.commands = Some(rx);
         app
     }
@@ -653,6 +668,8 @@ mod window {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     static VISIBLE: AtomicBool = AtomicBool::new(true);
+    /// Affichée le temps d'une alarme horaire seulement.
+    static BRIEF: AtomicBool = AtomicBool::new(false);
     #[cfg(windows)]
     static HWND: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
     /// Vue native de l'horloge (adresse d'une NSView).
@@ -694,8 +711,28 @@ mod window {
         ctx.request_repaint();
     }
 
+    /// Affiche l'horloge pour une alarme, sans prendre le clavier ; `brief` : elle
+    /// se recachera ensuite.
+    pub fn show_quietly(ctx: &egui::Context, brief: bool) {
+        BRIEF.store(brief, Ordering::Relaxed);
+        VISIBLE.store(true, Ordering::Relaxed);
+        #[cfg(windows)]
+        if let Some(&h) = HWND.get() {
+            super::win32::show_quietly(h);
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.request_repaint();
+    }
+
+    /// L'horloge doit-elle se recacher ? Oublié ensuite.
+    pub fn take_brief() -> bool {
+        BRIEF.swap(false, Ordering::Relaxed)
+    }
+
     pub fn hide(ctx: &egui::Context) {
+        BRIEF.store(false, Ordering::Relaxed);
         VISIBLE.store(false, Ordering::Relaxed);
+        super::sound::stop();
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         ctx.request_repaint();
     }
@@ -904,6 +941,12 @@ mod win32 {
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);
         }
+    }
+
+    /// Affiche la fenêtre sans l'activer.
+    pub fn show_quietly(hwnd: isize) {
+        const SW_SHOWNA: i32 = 8;
+        unsafe { ShowWindow(hwnd, SW_SHOWNA) };
     }
 
     pub fn is_visible(hwnd: isize) -> bool {
@@ -1649,10 +1692,40 @@ impl eframe::App for MarsClockApp {
             .stroke(Stroke::new(z, colors.border))
             .inner_margin(Margin::symmetric(16.0 * z, 12.0 * z));
 
+        // Même instant que l'heure affichée : le tir tombe juste au changement.
+        let offset = chrono::Local::now().offset().local_minus_utc();
+        let local = (unix + f64::from(offset)).rem_euclid(86400.0);
+        let clocks = rover::Clocks { unix, local, lmst: mt.lmst_hours * 3600.0 };
+        rover::remember(&self.animation, &clocks);
+        let (pass, cue) = self.passes.at(&self.animation, &clocks, self.view == View::Rover);
+        match cue {
+            Some(rover::Cue::Prepare { shots }) => sound::prepare(shots),
+            Some(rover::Cue::Fire { shots, volume }) => sound::laser(shots, volume),
+            Some(rover::Cue::Stop) => {
+                sound::stop();
+                // Affichée pour l'alarme horaire, l'horloge se recache, sauf si une
+                // autre fenêtre a été ouverte entre-temps.
+                let busy = self.settings.is_some() || self.convert.is_some() || self.about.is_some();
+                if window::take_brief() && !busy {
+                    window::hide(ctx);
+                }
+            }
+            None => {}
+        }
+
         egui::CentralPanel::default().frame(card).show(ctx, |ui| {
             let spacing = ui.spacing_mut();
             spacing.item_spacing *= z;
             spacing.interact_size *= z;
+            // Le rover d'abord : les textes passent devant lui.
+            let area = ui.max_rect().expand2(egui::vec2(16.0, 12.0) * z);
+            let pen = rover::Pen::new(ui.painter(), area, z);
+            if let Some(pass) = &pass {
+                rover::draw(&pen, pass, self.rover, &colors);
+                ctx.request_repaint_after(rover::FRAME);
+            }
+            // Place des chiffres brûlés par le laser.
+            let mut burnt = None;
             // Contenu selon la vue : (titre, lieu, coin droit, étiquette, heure).
             let utc_hm = format!("UTC {}", utc.format("%H:%M"));
             let (title, place, corner, tag, time) = match self.view {
@@ -1701,7 +1774,12 @@ impl eframe::App for MarsClockApp {
                 );
                 ui.label(RichText::new(format!("|  {place}")).size(12.0 * z).color(colors.dim));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new(corner).size(12.0 * z).color(colors.faint));
+                    let font = FontId::proportional(12.0 * z);
+                    let mut job = egui::text::LayoutJob::default();
+                    let target = rover::Target::Corner;
+                    let burn = rover::Burn::append(&mut job, &corner, font, colors.faint, target, pass, &colors);
+                    let rect = ui.label(job).rect;
+                    burnt = burnt.or(burn.place(ui.painter(), rect));
                 });
             });
 
@@ -1716,13 +1794,14 @@ impl eframe::App for MarsClockApp {
                     0.0,
                     egui::TextFormat::simple(font.clone(), colors.accent),
                 );
-                job.append(
-                    &time,
-                    0.0,
-                    egui::TextFormat::simple(font, colors.time),
-                );
-                ui.add(egui::Label::new(job).extend());
+                let target = rover::Target::Time;
+                let burn = rover::Burn::append(&mut job, &time, font, colors.time, target, pass, &colors);
+                let rect = ui.add(egui::Label::new(job).extend()).rect;
+                burnt = burnt.or(burn.place(ui.painter(), rect));
             });
+            if let (Some(pass), Some(digits)) = (&pass, burnt) {
+                rover::draw_burn(&pen, pass, digits, self.rover, &colors);
+            }
 
             // Zone interactive sur toute la carte : déplacement + clic droit.
             // Déclarée après le contenu pour passer au-dessus des textes.
@@ -1735,6 +1814,10 @@ impl eframe::App for MarsClockApp {
             // avalerait le clic du menu.
             if bg.drag_started_by(egui::PointerButton::Primary) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            // Un clic arrête l'alarme en cours.
+            if bg.clicked_by(egui::PointerButton::Primary) && self.passes.silence() {
+                sound::stop();
             }
             if bg.double_clicked_by(egui::PointerButton::Primary) {
                 self.hide_clock(ctx);

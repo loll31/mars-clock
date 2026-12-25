@@ -3,6 +3,26 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 numéros de version selon le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.3.0] « Chambeyron » — 2026-12-25
+
+### Ajouté
+
+- Le rover choisi traverse de temps en temps le fond de l'horloge et tire au laser sur
+  les chiffres qui changent : au hasard, ou toutes les 1 à 60 minutes (heure locale ou
+  LMST). L'animation se règle ou s'arrête dans les réglages.
+- Alarme : le rover tire chaque jour à l'heure choisie, en LMST ou en UTC, pendant 1 à
+  60 secondes. Un clic sur l'horloge l'arrête. L'horloge cachée réapparaît pour
+  l'occasion.
+- Alarme horaire de 3 secondes, en LMST ou en UTC. Les alarmes sont prioritaires sur
+  les autres passages.
+- Bruit du laser de SuperCam enregistré sur Mars (NASA/JPL-Caltech/LANL/CNES/CNRS/
+  ISAE-Supaero), avec un niveau pour les passages et pour chaque alarme.
+
+### Corrigé
+
+- Conversion : les lettres tapées dans un champ sont ignorées ; elles effaçaient le
+  nombre sélectionné.
+
 ## [1.2.0] « Chambeyron » — 2026-12-24
 
 ### Ajouté
@@ -80,6 +100,7 @@ Première version publiée.
 - Lancement à l'ouverture de session (option).
 - Vérification des nouvelles versions sur GitHub.
 
+[1.3.0]: https://github.com/loll31/mars-clock/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/loll31/mars-clock/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/loll31/mars-clock/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/loll31/mars-clock/compare/v1.0.0...v1.0.1

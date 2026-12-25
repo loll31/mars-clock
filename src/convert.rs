@@ -202,8 +202,8 @@ impl State {
         // `trim` retire l'espace final, qui est aussi un séparateur.
         let next = clean.ends_with(':') || text.ends_with(' ');
         let numbers: Vec<&str> = clean.split(':').filter(|n| !n.is_empty()).collect();
-        if numbers.is_empty() && next {
-            self.fields[i] = before; // séparateur seul : le nombre ne change pas
+        if numbers.is_empty() && !text.is_empty() {
+            self.fields[i] = before; // aucun chiffre : le nombre ne change pas
         }
         let mut last = i;
         for (k, n) in (i..end).zip(&numbers) {
@@ -262,8 +262,9 @@ impl State {
     }
 }
 
-/// Touches + et − du champ `i` : retirées des événements, pour ne pas
-/// s'écrire dans le champ. Le texte tapé convient à tous les claviers.
+/// Touches + et − : retirées des événements, pour ne pas s'écrire dans le
+/// champ. Le texte tapé convient à tous les claviers. Les lettres sont ignorées :
+/// elles effaceraient le nombre sélectionné.
 fn plus_minus(ui: &egui::Ui) -> i64 {
     ui.input_mut(|input| {
         let mut n = 0;
@@ -276,6 +277,7 @@ fn plus_minus(ui: &egui::Ui) -> i64 {
                 n -= 1;
                 false
             }
+            egui::Event::Text(t) => t.chars().any(|c| c.is_ascii_digit() || ":/., ".contains(c)),
             _ => true,
         });
         n
@@ -562,12 +564,14 @@ mod tests {
     fn invalid_input_changes_nothing_else() {
         let mut st = state(RoverId::Curiosity);
         let before = earth(&st);
-        for (i, bad) in [(LMST, "24"), (LMST + 1, "60"), (LMST, ""), (SOL, "99999999"), (SOL, "ab")] {
+        for (i, bad) in [(LMST, "24"), (LMST + 1, "60"), (LMST, ""), (SOL, "99999999")] {
             type_in(&mut st, i, bad);
             assert!(st.invalid, "{bad}");
             assert_eq!((st.unix, earth(&st)), (NOW, before.clone()));
             st.write_mars();
         }
+        type_in(&mut st, SOL, "ab"); // collage sans chiffre
+        assert!(!st.invalid);
         type_in(&mut st, DATE + 1, "13");
         assert!(st.invalid);
         type_in(&mut st, DATE + 1, "9");
@@ -668,6 +672,8 @@ mod tests {
         frame(&ctx, &mut st, vec![]);
         assert_eq!(st.focused, Some(SOL)); // à l'ouverture
 
+        text(&ctx, &mut st, "xéh"); // lettres ignorées
+        assert_eq!((mars(&st).as_str(), st.invalid), ("100 10:20:30", false));
         text(&ctx, &mut st, "++-+");
         assert_eq!(mars(&st), "102 10:20:30");
         // Tab passe par tous les nombres, dans l'ordre.

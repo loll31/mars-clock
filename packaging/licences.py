@@ -88,6 +88,10 @@ out = [
     "\n".join(summary),
     "Rust standard library — MIT OR Apache-2.0\n    https://github.com/rust-lang/rust\n"
     "    Copyright (c) The Rust Project Contributors",
+    "Laser sound (sounds/supercam.wav) — NASA/JPL-Caltech/LANL/CNES/CNRS/ISAE-Supaero\n"
+    "    https://science.nasa.gov/resource/first-acoustic-recording-of-laser-shots-on-mars\n"
+    "    Excerpt of the SuperCam microphone recording of March 2, 2021, amplified.\n"
+    "    Its authors do not endorse Mars Clock.",
 ]
 for text, names in sorted(texts.items(), key=lambda t: t[1][0]):
     out.append(f"{rule}\n{', '.join(names)}\n{rule}\n\n{text}")

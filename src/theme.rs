@@ -82,10 +82,21 @@ impl Theme {
         }
     }
 
+    /// Fond légèrement teinté vers la couleur du texte, de 0 à 1.
+    pub fn shade(&self, t: f32) -> Color32 {
+        mix(self.background, self.time, t)
+    }
+
+    /// Chiffres chauffés par le laser : orange clair, ou rouge sur fond clair.
+    pub fn hot(&self) -> Color32 {
+        let (light, dark) = (Color32::from_rgb(255, 176, 64), Color32::from_rgb(200, 30, 0));
+        if contrast(light, self.background) >= contrast(dark, self.background) { light } else { dark }
+    }
+
     /// Champs, boutons et listes d'une fenêtre aux couleurs de l'horloge.
     pub fn visuals(&self) -> Visuals {
         let mut v = Visuals::dark();
-        let fill = |t| mix(self.background, self.time, t);
+        let fill = |t| self.shade(t);
         v.panel_fill = self.background;
         v.window_fill = self.background;
         v.window_stroke = Stroke::new(1.0_f32, self.border);
@@ -117,7 +128,7 @@ pub fn color([r, g, b]: [u8; 3]) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let m = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
     Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
 }

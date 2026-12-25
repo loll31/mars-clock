@@ -1,15 +1,16 @@
 //! Fenêtre des réglages : raccourci global, longitude de l'heure LMST, couleur du
-//! fond, premier plan, lancement à l'ouverture de session et mises à jour.
+//! fond, animation, alarme, premier plan, lancement à l'ouverture de session et mises à jour.
 
 use crate::hotkey::Shortcut;
 use crate::i18n::tr;
 use crate::theme::{self, ACCENT, DIM};
 use crate::position::{self, LonMode, Position, Positions};
-use crate::{autostart, update, window, MarsClockApp, RoverId};
+use crate::rover::{self, Base};
+use crate::{autostart, sound, update, window, MarsClockApp, RoverId};
 use eframe::egui::color_picker::{color_picker_color32, Alpha};
 use eframe::egui::{self, Key, RichText, ViewportCommand};
 
-const SIZE: [f32; 2] = [460.0, 445.0];
+const SIZE: [f32; 2] = [460.0, 700.0];
 const PALETTE_SIZE: [f32; 2] = [300.0, 445.0];
 
 pub struct State {
@@ -39,12 +40,14 @@ struct Actions {
     lon_mode: Option<LonMode>,
     position: Option<(RoverId, f64)>,
     fetch: bool,
+    animation: Option<rover::Settings>,
 }
 
 /// Réglages affichés.
 struct View<'a> {
     shortcut: &'a Shortcut,
     background: [u8; 3],
+    animation: rover::Settings,
     on_top: bool,
     lon_mode: LonMode,
     positions: &'a Positions,
@@ -116,6 +119,7 @@ impl MarsClockApp {
         let view = View {
             shortcut: &self.shortcut,
             background: self.background,
+            animation: self.animation,
             on_top: self.always_on_top,
             lon_mode: self.lon_mode,
             positions: &self.positions,
@@ -181,6 +185,9 @@ impl MarsClockApp {
         if let Some(on) = actions.on_top {
             self.always_on_top = on;
             ctx.send_viewport_cmd(ViewportCommand::WindowLevel(self.window_level()));
+        }
+        if let Some(animation) = actions.animation {
+            self.animation = animation;
         }
         if let Some(mode) = actions.lon_mode {
             self.lon_mode = mode;
@@ -298,6 +305,11 @@ fn contents(ui: &mut egui::Ui, st: &State, view: &View<'_>, act: &mut Actions) {
     ui.add_space(6.0);
     ui.separator();
     ui.add_space(6.0);
+    animation(ui, view.animation, act);
+
+    ui.add_space(6.0);
+    ui.separator();
+    ui.add_space(6.0);
     let request = update::request();
     let running = matches!(request, update::Request::Running);
     ui.horizontal(|ui| {
@@ -329,6 +341,121 @@ fn contents(ui: &mut egui::Ui, st: &State, view: &View<'_>, act: &mut Actions) {
             _ => tx.up_to_date.replace("{v}", env!("CARGO_PKG_VERSION")),
         }));
     }
+}
+
+/// Rover qui passe dans le fond de l'horloge, et alarmes.
+fn animation(ui: &mut egui::Ui, now: rover::Settings, act: &mut Actions) {
+    let tx = tr();
+    let mut new = now;
+    ui.checkbox(&mut new.on, tx.anim);
+    ui.add_enabled_ui(new.on, |ui| {
+        ui.horizontal(|ui| {
+            ui.add_space(20.0);
+            ui.radio_value(&mut new.random, true, tx.anim_random);
+        });
+        ui.horizontal(|ui| {
+            ui.add_space(20.0);
+            ui.radio_value(&mut new.random, false, tx.anim_every);
+            let before = new.minutes;
+            ui.add(egui::Slider::new(&mut new.minutes, 1..=60).show_value(false));
+            number(ui, &mut new.minutes, 1, 60, " min");
+            // Choisir une période choisit aussi ce mode.
+            if new.minutes != before {
+                new.random = false;
+            }
+        });
+        ui.add_enabled_ui(!new.random, |ui| {
+            ui.horizontal(|ui| {
+                ui.add_space(42.0);
+                ui.label(tx.anim_base);
+                ui.radio_value(&mut new.base, Base::Local, tx.anim_local);
+                ui.radio_value(&mut new.base, Base::Lmst, tx.anim_lmst);
+            });
+        });
+        laser_sound(ui, &mut new.volume);
+    });
+    ui.add_space(4.0);
+    let alarm = &mut new.alarm;
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut alarm.on, tx.alarm);
+        ui.add_enabled_ui(alarm.on, |ui| {
+            number(ui, &mut alarm.hour, 0, 23, "");
+            ui.label(":");
+            number(ui, &mut alarm.minute, 0, 59, "");
+            ui.radio_value(&mut alarm.base, Base::Lmst, "LMST");
+            ui.radio_value(&mut alarm.base, Base::Utc, "UTC");
+        });
+    });
+    ui.add_enabled_ui(alarm.on, |ui| {
+        ui.horizontal(|ui| {
+            ui.add_space(20.0);
+            ui.label(tx.alarm_length);
+            number(ui, &mut alarm.seconds, 1, 60, " s");
+        });
+        laser_sound(ui, &mut alarm.volume);
+    });
+    ui.add_space(4.0);
+    let hourly = &mut new.hourly;
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut hourly.on, tx.hourly);
+        ui.add_enabled_ui(hourly.on, |ui| {
+            ui.radio_value(&mut hourly.base, Base::Lmst, "LMST");
+            ui.radio_value(&mut hourly.base, Base::Utc, "UTC");
+        });
+    });
+    ui.add_enabled_ui(hourly.on, |ui| laser_sound(ui, &mut hourly.volume));
+    if new != now {
+        act.animation = Some(new);
+    }
+}
+
+/// Niveau du bruit du laser (0 : muet), avec un bouton pour l'écouter.
+fn laser_sound(ui: &mut egui::Ui, volume: &mut u32) {
+    ui.horizontal(|ui| {
+        ui.add_space(20.0);
+        ui.label(tr().sound);
+        ui.add(egui::Slider::new(volume, 0..=100).show_value(false));
+        number(ui, volume, 0, 100, " %");
+        if ui.add_enabled(*volume > 0, egui::Button::new(tr().sound_listen).small()).clicked() {
+            sound::laser(3, *volume);
+        }
+    });
+}
+
+/// Nombre à glisser, ou à taper après un clic : chiffres seulement, les touches
+/// + et − (ou les flèches) le changent d'une unité. Sans unité, il a deux chiffres.
+fn number(ui: &mut egui::Ui, n: &mut u32, min: u32, max: u32, unit: &str) {
+    // Le champ prendra cet identifiant.
+    let id = ui.next_auto_id();
+    if ui.memory(|m| m.has_focus(id)) {
+        let step = digits_only(ui);
+        if step != 0 {
+            *n = (i64::from(*n) + step).clamp(min.into(), max.into()) as u32;
+            // Oublie le texte en cours de saisie : le champ affiche la nouvelle valeur.
+            ui.data_mut(|d| d.remove::<String>(id));
+        }
+    }
+    let width = if unit.is_empty() { 2 } else { 1 };
+    let field = egui::DragValue::new(n).range(min..=max).speed(0.1).suffix(unit);
+    ui.add(field.custom_formatter(move |n, _| format!("{n:0width$}")));
+}
+
+/// Retire des événements tout texte autre que des chiffres ; rend le nombre de
+/// « + » moins le nombre de « − ».
+fn digits_only(ui: &egui::Ui) -> i64 {
+    ui.input_mut(|input| {
+        let none = egui::Modifiers::NONE;
+        let mut step = input.count_and_consume_key(none, Key::ArrowUp) as i64
+            - input.count_and_consume_key(none, Key::ArrowDown) as i64;
+        input.events.retain(|e| match e {
+            egui::Event::Text(t) | egui::Event::Paste(t) => {
+                step += i64::from(t == "+") - i64::from(t == "-" || t == "−");
+                !t.is_empty() && t.chars().all(|c| c.is_ascii_digit())
+            }
+            _ => true,
+        });
+        step
+    })
 }
 
 /// Longitude utilisée pour l'heure LMST.
@@ -416,4 +543,88 @@ fn palette(ui: &mut egui::Ui, background: &mut [u8; 3]) -> bool {
         ui.button(tx.close).clicked()
     })
     .inner
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn everything_fits_in_the_window() {
+        let _lock = crate::i18n::TEST_LOCK.lock();
+        let st = State { recording: false, refused: None, autostart: false, focus_in: 0, palette: None };
+        let shortcut = Shortcut::default();
+        let view = View {
+            shortcut: &shortcut,
+            background: theme::DEFAULT_BACKGROUND,
+            animation: rover::Settings::default(),
+            on_top: true,
+            lon_mode: LonMode::Current,
+            positions: &position::LAST_KNOWN,
+            positions_error: None,
+        };
+        for lang in crate::i18n::Lang::ALL {
+            crate::i18n::set(lang);
+            let ctx = egui::Context::default();
+            let mut used = egui::Vec2::ZERO;
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE.into())),
+                    ..Default::default()
+                };
+                let _ = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().frame(egui::Frame::none().inner_margin(18.0)).show(ctx, |ui| {
+                        let place = ui.scope(|ui| contents(ui, &st, &view, &mut Actions::default()));
+                        used = place.response.rect.max.to_vec2() + egui::Vec2::splat(18.0);
+                    });
+                });
+            }
+            println!("réglages {lang:?} {used}");
+            // Une ligne de plus peut s'ajouter sous la version.
+            assert!(used.x <= SIZE[0] + 0.5 && used.y + 20.0 <= SIZE[1], "{lang:?} {used}");
+        }
+        crate::i18n::set(crate::i18n::Lang::ALL[0]);
+    }
+
+    /// Champ seul dans une fenêtre, avec le focus : tape `texts`, un par image.
+    fn type_in(start: u32, (min, max): (u32, u32), texts: &[&str]) -> u32 {
+        let ctx = egui::Context::default();
+        let mut n = start;
+        let mut id = None;
+        let mut frame = |events| {
+            let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    id = Some(ui.next_auto_id());
+                    number(ui, &mut n, min, max, "");
+                });
+            });
+            ctx.memory_mut(|m| m.request_focus(id.unwrap()));
+        };
+        frame(vec![]);
+        frame(vec![]);
+        for text in texts {
+            frame(vec![egui::Event::Text(text.to_string())]);
+        }
+        frame(vec![]);
+        n
+    }
+
+    #[test]
+    fn numbers_take_digits_and_plus_minus_only() {
+        assert_eq!(type_in(15, (1, 60), &["a", "é", ".", "x"]), 15);
+        assert_eq!(type_in(15, (1, 60), &["+", "+", "+", "-"]), 17);
+        assert_eq!(type_in(59, (0, 59), &["+"]), 59);
+        assert_eq!(type_in(1, (1, 60), &["−"]), 1);
+        // Un chiffre s'ajoute, même après + ; le résultat reste dans les bornes.
+        assert_eq!(type_in(1, (1, 60), &["+", "a", "3"]), 23);
+        assert_eq!(type_in(9, (0, 23), &["9"]), 23);
+    }
+
+    #[test]
+    fn default_animation() {
+        let s = rover::Settings::default();
+        assert!(s.on && s.random && !s.alarm.on);
+        assert_eq!((s.minutes, s.base, s.alarm.seconds), (10, Base::Local, 15));
+        assert!(s.volume == 0 && s.alarm.volume > 0);
+    }
 }

@@ -11,6 +11,10 @@ de notification (icône de planète orange, à côté de l'horloge Windows). Éc
 fonctionne sous **Windows 10/11**, **macOS** (Tahoe et suivants, Intel ou
 Apple Silicon) et **Linux** (PC 64 bits).
 
+De temps en temps, une silhouette du rover choisi traverse le fond de l'horloge,
+derrière les textes, et s'arrête pour tirer au laser (ChemCam ou SuperCam) ; voir
+[Animation](#animation).
+
 ## Utilisation
 
 | Action | Effet |
@@ -51,6 +55,7 @@ La fenêtre « Réglages… » (menu de l'icône) permet de :
 - choisir la longitude utilisée pour l'heure LMST (voir ci-dessous) ;
 - choisir la couleur du fond de l'horloge dans une palette (les textes deviennent
   foncés sur un fond clair) ;
+- régler ou arrêter l'animation du rover, son alarme et son bruit (voir ci-dessous) ;
 - garder l'horloge au premier plan ;
 - la lancer à l'ouverture de session ;
 - rechercher une mise à jour.
@@ -73,6 +78,36 @@ Les positions viennent des cartes publiques de suivi des missions
 est choisie, elles sont relues au lancement puis toutes les 24 heures ; une
 longitude saisie à la main n'est remplacée que si l'on clique sur le bouton. Sans
 connexion, les dernières valeurs connues sont conservées.
+
+### Animation
+
+- **Au hasard** (par défaut) : le rover passe toutes les 3 à 7 minutes et tire sur
+  les chiffres de l'heure LMST quand la minute change. Le « 59 » brûle et disparaît à
+  l'instant où « 00 » s'affiche ; au changement d'heure, les minutes brûlent aussi.
+- **Toutes les 1 à 60 minutes** (10 au départ), comptées depuis minuit en heure locale
+  ou en heure LMST du rover.
+- **Alarme** : un tir chaque jour (ou chaque sol) à l'heure choisie, en LMST du rover
+  choisi ou en UTC, avec ou sans les passages ci-dessus. Le tir commence sur les
+  chiffres et continue sur une roche, 15 secondes en tout (réglable de 1 à 60). Un
+  clic sur l'horloge l'arrête et le rover repart. Si l'horloge est cachée, elle
+  réapparaît une dizaine de secondes avant. L'application doit être lancée et
+  l'ordinateur éveillé.
+- **Alarme horaire** : un tir de 3 secondes au début de chaque heure, LMST ou UTC. Si
+  l'horloge est cachée, elle réapparaît puis se recache.
+- **Son du laser** : un niveau pour les passages (0 au départ, donc muet) et un pour
+  chaque alarme. C'est l'enregistrement fait sur Mars par le microphone de SuperCam le
+  2 mars 2021. Sous Linux, il faut `pw-play`, `paplay` ou `aplay`, présents sur la
+  plupart des bureaux.
+
+Les alarmes sont prioritaires : un passage qui empiéterait sur l'une d'elles n'a pas
+lieu, et l'horloge reste vide au moins une seconde avant l'arrivée du rover. De même,
+l'alarme du jour remplace l'alarme horaire si elles se gênent.
+
+Dans les champs, les touches + et − changent le nombre d'une unité.
+
+Si l'heure affichée n'est pas celle qui règle le tir, il vise l'heure UTC du
+coin (tir réglé sur l'heure locale ou UTC, horloge en LMST) ou une roche (réglé sur
+LMST, horloge en heure terrestre).
 
 ### Convertir une heure
 
@@ -257,13 +292,16 @@ intercalaire est ajoutée.
 - Paramètres d'atterrissage : NASA/JPL (missions MSL et Mars 2020)
 - Horloges LMST des missions : noyaux SPICE NAIF `msl_lmst_ops120808_v1.tsc` et `m2020_lmst_ops210303_v1.tsc`
 - Positions des rovers : https://mars.nasa.gov/mmgis-maps/ (NASA/JPL)
+- Bruit du laser de SuperCam : https://science.nasa.gov/resource/first-acoustic-recording-of-laser-shots-on-mars
+  (NASA/JPL-Caltech/LANL/CNES/CNRS/ISAE-Supaero), extrait de deux secondes, amplifié
 
 ## Licence
 
 Mars Clock est distribué sous [licence MIT](LICENSE), © 2026 Laurent JR.
 
 Les photos du dossier `versions/` ne sont pas couvertes par cette licence : elles
-restent la propriété de leurs auteurs (Chambeyron : © LJR).
+restent la propriété de leurs auteurs (Chambeyron : © LJR). Le son du dossier
+`sounds/` non plus : il vient de la NASA et de ses partenaires (voir Sources).
 
 Les bibliothèques et polices embarquées ont leurs propres licences, toutes
 compatibles avec cette distribution. Leurs avis, qui doivent accompagner chaque

@@ -694,6 +694,11 @@ Rust standard library — MIT OR Apache-2.0
     https://github.com/rust-lang/rust
     Copyright (c) The Rust Project Contributors
 
+Laser sound (sounds/supercam.wav) — NASA/JPL-Caltech/LANL/CNES/CNRS/ISAE-Supaero
+    https://science.nasa.gov/resource/first-acoustic-recording-of-laser-shots-on-mars
+    Excerpt of the SuperCam microphone recording of March 2, 2021, amplified.
+    Its authors do not endorse Mars Clock.
+
 ==============================================================================
 ab_glyph 0.2.33, ab_glyph_rasterizer 0.1.10, arboard 3.7.0, fdeflate 0.3.7, image 0.25.10, miniz_oxide 0.8.9, miniz_oxide 0.9.1, owned_ttf_parser 0.25.3, pin-project-lite 0.2.19, raw-window-handle 0.6.2
 ==============================================================================
