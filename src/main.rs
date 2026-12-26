@@ -294,6 +294,9 @@ impl MarsClockApp {
         // Le zoom ne concerne que l'horloge : celui d'egui, commun à toutes les
         // fenêtres et mémorisé par les versions précédentes, reste à 1.
         cc.egui_ctx.set_zoom_factor(1.0);
+        // Avant chaque dessin, pour toutes les fenêtres, y compris les nouvelles.
+        #[cfg(target_os = "macos")]
+        cc.egui_ctx.on_begin_pass("couleurs", std::sync::Arc::new(|_| macos::fix_colors()));
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         // Textes non sélectionnables : ils ne captent pas les clics, toute la
         // carte sert à déplacer la fenêtre et au clic droit.
@@ -821,7 +824,11 @@ mod window {
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use objc2::{msg_send, runtime::AnyObject, sel};
+    use objc2::{
+        class, msg_send,
+        runtime::{AnyClass, AnyObject},
+        sel,
+    };
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use std::ffi::c_void;
 
@@ -860,6 +867,36 @@ mod macos {
             let submenu: *mut AnyObject = msg_send![item, submenu];
             if !submenu.is_null() {
                 show_menu_images(submenu.cast());
+            }
+        }
+    }
+
+    /// Donne à chaque fenêtre un profil de couleur fixe (sRGB).
+    ///
+    /// Sans cela, une fenêtre suit le profil de l'écran. macOS garde avec chaque
+    /// tampon OpenGL le profil du moment où il l'a reçu : si l'écran en change
+    /// (ouverture de session, veille, autre écran), les tampons n'ont plus tous le
+    /// même et les couleurs clignotent d'une image à l'autre. À appeler sur le fil
+    /// principal, avant le premier dessin d'une fenêtre.
+    pub fn fix_colors() {
+        let Some(winit) = AnyClass::get(c"WinitWindow") else { return };
+        // SAFETY : objets AppKit valides, utilisés sur le fil principal.
+        unsafe {
+            let srgb: *mut AnyObject = msg_send![class!(NSColorSpace), sRGBColorSpace];
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let windows: *mut AnyObject = msg_send![app, windows];
+            let count: usize = msg_send![windows, count];
+            for i in 0..count {
+                let window: *mut AnyObject = msg_send![windows, objectAtIndex: i];
+                let ours: bool = msg_send![window, isKindOfClass: winit];
+                if !ours {
+                    continue;
+                }
+                let current: *mut AnyObject = msg_send![window, colorSpace];
+                let same: bool = msg_send![srgb, isEqual: current];
+                if !same {
+                    let _: () = msg_send![window, setColorSpace: srgb];
+                }
             }
         }
     }
